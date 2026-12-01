@@ -32,7 +32,8 @@ const USAGE = "Use one of the commands branch, commit-msg, pre-push, or title.";
 function run(command: string | undefined, arg: string | undefined): string[] {
   switch (command) {
     case "branch": {
-      const name = currentBranch();
+      // CI passes the name, because it checks out a detached commit.
+      const name = arg ?? currentBranch();
       return name === undefined ? [] : checkBranchName(name);
     }
     case "commit-msg": {

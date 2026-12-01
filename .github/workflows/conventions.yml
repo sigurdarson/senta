@@ -1,0 +1,37 @@
+# Checks the pull request title and branch name against the Git section of AGENTS.md.
+# The title becomes the commit on main, so this runs again whenever the title is edited.
+name: Conventions
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  conventions:
+    name: Conventions
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pnpm
+        run: npm install --global "$(node -p "require('./package.json').packageManager")"
+      - name: Install dependencies
+        run: pnpm install
+      - name: Check title and branch name
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          status=0
+          node_modules/.bin/node tools/git-conventions/cli.ts title "$TITLE" || status=1
+          node_modules/.bin/node tools/git-conventions/cli.ts branch "$BRANCH" || status=1
+          exit "$status"
