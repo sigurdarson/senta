@@ -1,0 +1,8 @@
+#!/bin/sh
+# Installed by pnpm install. Checks the commit message against the convention in AGENTS.md.
+node=node_modules/.bin/node
+if [ ! -x "$node" ]; then
+  echo "✖ Dependencies are missing. Run pnpm install first." >&2
+  exit 1
+fi
+exec "$node" tools/git-conventions/cli.ts commit-msg "$1"

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Installed by pnpm install. Checks the pushed branch names, then runs the same full check as CI.
+node=node_modules/.bin/node
+if [ ! -x "$node" ]; then
+  echo "✖ Dependencies are missing. Run pnpm install first." >&2
+  exit 1
+fi
+"$node" tools/git-conventions/cli.ts pre-push || exit 1
+exec pnpm check

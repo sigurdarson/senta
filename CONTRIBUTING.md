@@ -12,6 +12,8 @@ Thank you for helping. This project is young and the bar for every change is hig
 
 You need git, rustup, and pnpm. Any recent pnpm works: the repository pins exact versions of pnpm, Node.js, and Rust, and the tools switch to them automatically. Install the dependencies with pnpm, then run the full check with `pnpm check`. The same command runs in continuous integration, so a change that passes locally should pass there.
 
+Installing also turns on the repository's git hooks. They check branch names and commit messages as you commit, and run the full check before you push. If the hooks reject something, fix the cause rather than skipping them: continuous integration runs the same checks.
+
 ## Making a change
 
 - One concern per pull request. Small pull requests are reviewed faster.
