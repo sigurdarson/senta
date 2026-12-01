@@ -15,6 +15,7 @@
     "prepare": "git config core.hooksPath .githooks",
     "check": "pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run test && pnpm run rust:format:check && pnpm run rust:lint && pnpm run rust:test",
     "format": "prettier --write . && cargo fmt --all",
+    "generate": "cargo run --quiet --package protocol --bin generate",
     "format:check": "prettier --check .",
     "lint": "eslint --max-warnings 0 .",
     "typecheck": "tsc -p tsconfig.json",

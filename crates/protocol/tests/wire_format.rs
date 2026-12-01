@@ -1,0 +1,70 @@
+//! The JSON on the wire is the contract with every client. These tests pin it.
+
+use protocol::{ClientMessage, DaemonMessage, PROTOCOL_VERSION, RejectReason, Token};
+use serde_json::{Value, json};
+
+fn round_trip<T>(message: &T, expected: &Value) -> Result<(), serde_json::Error>
+where
+    T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+{
+    let encoded = serde_json::to_value(message)?;
+    assert_eq!(&encoded, expected);
+    let decoded: T = serde_json::from_value(encoded)?;
+    assert_eq!(&decoded, message);
+    Ok(())
+}
+
+#[test]
+fn hello() -> Result<(), serde_json::Error> {
+    round_trip(
+        &ClientMessage::Hello {
+            token: Token("secret".into()),
+            protocol_version: PROTOCOL_VERSION,
+        },
+        &json!({ "type": "hello", "token": "secret", "protocolVersion": 1 }),
+    )
+}
+
+#[test]
+fn welcome() -> Result<(), serde_json::Error> {
+    round_trip(
+        &DaemonMessage::Welcome {
+            protocol_version: 1,
+            daemon_version: "0.0.0".into(),
+        },
+        &json!({ "type": "welcome", "protocolVersion": 1, "daemonVersion": "0.0.0" }),
+    )
+}
+
+#[test]
+fn rejected() -> Result<(), serde_json::Error> {
+    round_trip(
+        &DaemonMessage::Rejected {
+            reason: RejectReason::UnsupportedProtocolVersion { supported: 1 },
+        },
+        &json!({ "type": "rejected", "reason": { "type": "unsupportedProtocolVersion", "supported": 1 } }),
+    )?;
+    round_trip(
+        &DaemonMessage::Rejected {
+            reason: RejectReason::InvalidToken,
+        },
+        &json!({ "type": "rejected", "reason": { "type": "invalidToken" } }),
+    )
+}
+
+#[test]
+fn unknown_message_types_are_refused() {
+    let result = serde_json::from_value::<ClientMessage>(json!({ "type": "shutdown" }));
+    assert!(result.is_err());
+}
+
+#[test]
+fn token_never_appears_in_debug_output() {
+    let message = ClientMessage::Hello {
+        token: Token("very-secret-value".into()),
+        protocol_version: 1,
+    };
+    let debug = format!("{message:?}");
+    assert!(!debug.contains("very-secret-value"), "{debug}");
+    assert!(debug.contains("redacted"), "{debug}");
+}
