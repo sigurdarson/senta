@@ -21,6 +21,8 @@ New dependencies, all pinned exactly:
 - serde_json reads and writes that JSON.
 - ts-rs generates the TypeScript.
 - tokio and tokio-tungstenite run the server.
+- futures-util provides the send and receive operations on a tokio-tungstenite connection.
+- getrandom reads the operating system's secure random source for the token. Rust's standard library has none of its own.
 
 ## Alternatives rejected
 
