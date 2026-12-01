@@ -1,0 +1,53 @@
+# Runs the same full check as the local push hook. Two speeds: pull requests into a feature branch
+# run on Linux for quick feedback; pull requests into main and pushes to main run on every platform.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON((github.event_name == 'push' || github.base_ref == 'main') && '["ubuntu-26.04", "macos-26", "windows-2025"]' || '["ubuntu-26.04"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pnpm
+        run: npm install --global "$(node -p "require('./package.json').packageManager")"
+      - name: Install Rust
+        run: rustup toolchain install --no-self-update
+      - name: Install dependencies
+        run: pnpm install
+      - name: Check
+        run: pnpm check
+
+  ok:
+    name: CI ok
+    if: always()
+    needs: [check]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every check to pass
+        env:
+          RESULT: ${{ needs.check.result }}
+        run: test "$RESULT" = success
