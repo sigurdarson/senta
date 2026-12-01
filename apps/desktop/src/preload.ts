@@ -1,0 +1,32 @@
+// Runs sandboxed before the page loads. Exposes the bridge and nothing else.
+
+import { contextBridge, ipcRenderer } from "electron";
+import {
+  BRIDGE_KEY,
+  CHANNELS,
+  type Bridge,
+  type ConnectionStatus,
+} from "./bridge.ts";
+import type { DaemonReady } from "@senta/protocol";
+
+const bridge: Bridge = {
+  daemon: async (): Promise<DaemonReady> => {
+    const ready: unknown = await ipcRenderer.invoke(CHANNELS.daemon);
+    if (
+      typeof ready === "object" &&
+      ready !== null &&
+      "port" in ready &&
+      "token" in ready &&
+      typeof ready.port === "number" &&
+      typeof ready.token === "string"
+    ) {
+      return { port: ready.port, token: ready.token };
+    }
+    throw new Error("the main process sent an invalid daemon connection");
+  },
+  reportStatus: (status: ConnectionStatus) => {
+    ipcRenderer.send(CHANNELS.status, status);
+  },
+};
+
+contextBridge.exposeInMainWorld(BRIDGE_KEY, bridge);

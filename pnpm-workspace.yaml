@@ -4,3 +4,7 @@ packages:
 
 saveExact: true
 engineStrict: true
+
+# Build scripts that may run on install. esbuild's checks that its native binary matches the expected hash.
+allowBuilds:
+  esbuild: true

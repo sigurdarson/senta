@@ -36,8 +36,19 @@ jobs:
         run: rustup toolchain install --no-self-update
       - name: Install dependencies
         run: pnpm install
+      - name: Allow Chromium's sandbox on Linux
+        # Ubuntu restricts the unprivileged user namespaces Chromium's sandbox relies on. Allowing them
+        # keeps the app fully sandboxed in CI instead of running it with --no-sandbox (decision 0024).
+        if: runner.os == 'Linux'
+        run: sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
       - name: Check
-        run: pnpm check
+        # Linux runners have no display. The smoke test runs the app under a virtual one.
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run --auto-servernum pnpm check
+          else
+            pnpm check
+          fi
 
   ok:
     name: CI ok
