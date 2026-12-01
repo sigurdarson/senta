@@ -26,7 +26,7 @@ jobs:
       matrix:
         os: ${{ fromJSON((github.event_name == 'push' || github.base_ref == 'main') && '["ubuntu-26.04", "macos-26", "windows-2025"]' || '["ubuntu-26.04"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
