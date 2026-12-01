@@ -1,0 +1,31 @@
+{
+  "name": "senta",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.25.1",
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "26.14.0",
+      "onFail": "download"
+    }
+  },
+  "scripts": {
+    "check": "pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run rust:format:check && pnpm run rust:lint && pnpm run rust:test",
+    "format": "prettier --write . && cargo fmt --all",
+    "format:check": "prettier --check .",
+    "lint": "eslint --max-warnings 0 .",
+    "typecheck": "tsc -p tsconfig.json",
+    "rust:format:check": "cargo fmt --all --check",
+    "rust:lint": "cargo clippy --workspace --all-targets --locked",
+    "rust:test": "cargo test --workspace --locked"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "26.6.11",
+    "eslint": "10.16.0",
+    "prettier": "3.10.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0"
+  }
+}

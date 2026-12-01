@@ -23,6 +23,7 @@ Read `docs/development-plan.md` before starting any task. It explains the produc
 **The system enforces the rules.** The same checks run in local hooks and in CI. If a rule matters, put it in the compiler, the linter, a test, or a hook. Do not add it here as a sentence and hope it is followed.
 
 **Architecture boundaries are structural.**
+
 - The daemon owns all state and all processes. The interface is a client and holds no durable state of its own.
 - The protocol between daemon and clients is defined once. Client types are generated from it, never written by hand.
 - Dependencies point one way: applications depend on shared packages, never the reverse. Shared packages expose an explicit public surface.
