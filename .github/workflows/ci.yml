@@ -1,18 +1,17 @@
 # Runs the same full check as the local push hook. Two speeds: pull requests into a feature branch
-# run on Linux for quick feedback; pull requests into main and pushes to main run on every platform.
+# run on Linux for quick feedback; pull requests into main run on every platform. Pull requests into
+# main must be up to date before merging, so no separate run is needed after a merge (decision 0023).
 name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 defaults:
   run:
@@ -24,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event_name == 'push' || github.base_ref == 'main') && '["ubuntu-26.04", "macos-26", "windows-2025"]' || '["ubuntu-26.04"]') }}
+        os: ${{ fromJSON(github.base_ref == 'main' && '["ubuntu-26.04", "macos-26", "windows-2025"]' || '["ubuntu-26.04"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:

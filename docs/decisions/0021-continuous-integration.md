@@ -1,6 +1,6 @@
 # 0021 Continuous integration
 
-Status: accepted, 2026-12-01
+Status: accepted, 2026-12-01. The run after each push to `main` is replaced by 0023.
 
 ## Context
 
