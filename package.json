@@ -1,6 +1,7 @@
 {
   "name": "senta",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@12.25.1",
   "devEngines": {

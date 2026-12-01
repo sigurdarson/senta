@@ -16,6 +16,8 @@ Designers earlier on the path into engineering arrive second, through a team. Th
 
 ### Tiers
 
+The project is open source under the MIT license, and every tier below is free today. Charging, if it ever happens, will be considered later and only for hosted cloud environments. See decision record 0018.
+
 1. **Free, local, solo.** The tool sets up environments on the user's machine. The user brings their own agent.
 2. **Team.** A shared room. Each teammate can run the same environment locally from the same recipe, and guests join in a browser without setup.
 3. **Cloud.** The same environment runs on a remote machine so it stays available and nobody has to host.
@@ -174,7 +176,7 @@ Each phase ends with exit criteria. Do not start a phase until the previous one 
 
 ### Phase 8: Rooms and teams
 
-**Goal:** people work on a feature together. First paid tier.
+**Goal:** people work on a feature together.
 
 - A sync service with one authoritative room per feature.
 - Presence, comments anchored to frames and snapshots, queued prompts.
@@ -182,7 +184,7 @@ Each phase ends with exit criteria. Do not start a phase until the previous one 
 - The same environment reproduced on each teammate's machine from the recipe.
 - Safe sharing of environment values.
 - Roles: who may prompt, adjust, create variations, and promote.
-- Accounts, teams, and billing.
+- Accounts and teams.
 
 **Exit:** two people on different machines work in one room for a full feature, and a guest takes part with no setup.
 
@@ -194,6 +196,7 @@ Each phase ends with exit criteria. Do not start a phase until the previous one 
 - Suspend when idle, wake on demand.
 - Separate data per variation where a variation changes the data model.
 - Usage metering and cost limits.
+- Billing, if cloud use is charged for.
 - Remote variations receive test credentials only.
 
 **Exit:** a room keeps working when every laptop is closed, at a predictable cost.
@@ -206,6 +209,7 @@ Each phase ends with exit criteria. Do not start a phase until the previous one 
 - **Review load.** Many variations must not mean many code reviews.
 - **Three platforms.** The cost is paid continuously in CI, not at the end.
 - **Agent-written code.** Stability depends on the rules being enforced by the system.
+- **Open maintenance.** A public repository brings issues and contributions. The checks, the contribution guide, and the issue forms have to carry most of the quality bar, so review stays possible for a small team.
 - **Secrets and exposed environments.** Treat every shared or remote environment as public by default.
 
 ## 6. Open questions
@@ -213,5 +217,5 @@ Each phase ends with exit criteria. Do not start a phase until the previous one 
 - Which sync approach fits rooms best.
 - Whether every teammate's local copy can show the same data, or whether shared data is needed.
 - How far the element identity layer can go beyond the first supported framework.
-- Pricing for teams and for cloud use.
+- Whether to charge for cloud environments, and how.
 - The name.
