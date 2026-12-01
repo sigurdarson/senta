@@ -37,7 +37,13 @@ jobs:
       - name: Install dependencies
         run: pnpm install
       - name: Check
-        run: pnpm check
+        # Linux runners have no display. The smoke test runs the app under a virtual one.
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run --auto-servernum pnpm check
+          else
+            pnpm check
+          fi
 
   ok:
     name: CI ok

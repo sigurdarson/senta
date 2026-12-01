@@ -1,0 +1,20 @@
+{
+  "name": "@senta/desktop",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "node build.ts",
+    "start": "electron .",
+    "smoke": "electron . --smoke-test"
+  },
+  "dependencies": {
+    "@senta/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "esbuild": "0.28.2"
+  }
+}

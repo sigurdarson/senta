@@ -1,0 +1,80 @@
+// The page. It connects to the daemon exactly as a browser client will: over WebSocket, with the token.
+
+import { PROTOCOL_VERSION, type ClientMessage } from "@senta/protocol";
+import type { Bridge, ConnectionStatus } from "../bridge.ts";
+
+// The preload script exposes the bridge under this name. See bridge.ts.
+declare global {
+  interface Window {
+    readonly senta: Bridge;
+  }
+}
+
+function welcomeVersion(data: unknown): string | undefined {
+  if (typeof data !== "string") {
+    return undefined;
+  }
+  const message: unknown = JSON.parse(data);
+  if (
+    typeof message === "object" &&
+    message !== null &&
+    "type" in message &&
+    message.type === "welcome" &&
+    "daemonVersion" in message &&
+    typeof message.daemonVersion === "string"
+  ) {
+    return message.daemonVersion;
+  }
+  return undefined;
+}
+
+async function connect(api: Bridge): Promise<ConnectionStatus> {
+  const daemon = await api.daemon();
+  const socket = new WebSocket(`ws://127.0.0.1:${String(daemon.port)}`);
+  return new Promise((resolve) => {
+    socket.addEventListener("open", () => {
+      const hello: ClientMessage = {
+        type: "hello",
+        token: daemon.token,
+        protocolVersion: PROTOCOL_VERSION,
+      };
+      socket.send(JSON.stringify(hello));
+    });
+    socket.addEventListener(
+      "message",
+      (event) => {
+        const data: unknown = event.data;
+        const version = welcomeVersion(data);
+        resolve(
+          version === undefined
+            ? { state: "failed", reason: `unexpected reply: ${String(data)}` }
+            : { state: "connected", daemonVersion: version },
+        );
+      },
+      { once: true },
+    );
+    socket.addEventListener("close", () => {
+      resolve({ state: "failed", reason: "the daemon closed the connection" });
+    });
+  });
+}
+
+async function start(): Promise<void> {
+  const api = window.senta;
+  const status = await connect(api).catch(
+    (error: unknown): ConnectionStatus => ({
+      state: "failed",
+      reason: String(error),
+    }),
+  );
+  const line = document.getElementById("status");
+  if (line !== null) {
+    line.textContent =
+      status.state === "connected"
+        ? `Connected to daemon ${status.daemonVersion}.`
+        : `Could not connect to the daemon: ${status.reason}`;
+  }
+  api.reportStatus(status);
+}
+
+void start();
