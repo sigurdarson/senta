@@ -3,6 +3,7 @@
 export { PROTOCOL_VERSION } from "./generated.ts";
 export type {
   ClientMessage,
+  DaemonReady,
   DaemonMessage,
   RejectReason,
   Token,

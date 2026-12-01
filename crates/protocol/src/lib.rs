@@ -23,6 +23,16 @@ impl fmt::Debug for Token {
     }
 }
 
+/// The single line the daemon writes to standard output once it is listening.
+///
+/// Only the process that started the daemon can read it, which is how the token is shared.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonReady {
+    pub port: u16,
+    pub token: Token,
+}
+
 /// Messages a client sends to the daemon.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(
@@ -71,6 +81,7 @@ pub fn typescript() -> String {
     let cfg = Config::new();
     let declarations = [
         Token::decl(&cfg),
+        DaemonReady::decl(&cfg),
         ClientMessage::decl(&cfg),
         DaemonMessage::decl(&cfg),
         RejectReason::decl(&cfg),

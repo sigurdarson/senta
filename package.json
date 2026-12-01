@@ -13,7 +13,7 @@
   },
   "scripts": {
     "prepare": "git config core.hooksPath .githooks",
-    "check": "pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run test && pnpm run rust:format:check && pnpm run rust:lint && pnpm run rust:test",
+    "check": "pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run rust:format:check && pnpm run rust:lint && pnpm run rust:build && pnpm run test && pnpm run rust:test",
     "format": "prettier --write . && cargo fmt --all",
     "generate": "cargo run --quiet --package protocol --bin generate",
     "format:check": "prettier --check .",
@@ -22,6 +22,7 @@
     "test": "node --test",
     "rust:format:check": "cargo fmt --all --check",
     "rust:lint": "cargo clippy --workspace --all-targets --locked",
+    "rust:build": "cargo build --workspace --locked",
     "rust:test": "cargo test --workspace --locked"
   },
   "devDependencies": {
