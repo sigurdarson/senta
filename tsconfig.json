@@ -6,5 +6,5 @@
     "types": ["node"],
     "allowImportingTsExtensions": true
   },
-  "include": ["eslint.config.js", "tools/**/*.ts"]
+  "include": ["eslint.config.js", "tools/**/*.ts", "packages/*/src/**/*.ts"]
 }

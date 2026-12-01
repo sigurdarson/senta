@@ -4,7 +4,12 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
-  globalIgnores(["**/target/", "**/dist/"]),
+  // Generated from crates/protocol. Its exact content is checked by a Rust test, and it is still type-checked.
+  globalIgnores([
+    "**/target/",
+    "**/dist/",
+    "packages/protocol/src/generated.ts",
+  ]),
   {
     linterOptions: {
       // Inline comments cannot switch rules off. A rule that is wrong is changed here, in review.
