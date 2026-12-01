@@ -1,7 +1,7 @@
 # senta
 
 > [!NOTE]
-> This is an exploratory project, built in the open to find out whether the ideas in the development plan hold up in practice. The direction may change and parts may be thrown away. Use it at your own risk, and maybe not on the repository you love most.
+> This is an exploratory project, built in the open to find out whether the ideas in the development plan hold up in practice. Features may come and go, so try not to fall in love with any of them. And mind the bugs: a few still live in the corners.
 
 A local-first desktop tool for people who work across design and code.
 
