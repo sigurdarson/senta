@@ -16,6 +16,16 @@ Read `docs/development-plan.md` before starting any task. It explains the produc
 - Stop and ask when a decision is hard to reverse, changes the architecture, adds a dependency, or widens the scope of the task.
 - Check current official documentation before using or adopting any library, tool, or API. Do not rely on memory for versions or interfaces.
 
+## Git
+
+- Name branches `<type>/<purpose>`, lowercase with hyphens. Types: `feat`, `fix`, `chore`, `docs`, `refactor`, `test`, `ci`.
+- Work that fits in one pull request branches from `main` and targets `main`.
+- Larger work gets a feature branch from `main`. Each part is its own branch, named `<type>/<feature>-<part>`, and its own pull request that targets the feature branch directly, never another part. When the work is complete, the feature branch merges into `main`.
+- Pull request titles are imperative, at most 72 characters, with no trailing period. Commit messages follow the same form.
+- Pull request descriptions are short: what changed and why, how it was verified, and what was not. A few lines each.
+- Merges are squash only. The title and description become the commit on `main`.
+- Never push directly to `main` or rewrite its history.
+
 ## Rules that are never traded away
 
 **Checks only stay or grow.** Never disable, skip, loosen, or retry a failing check to make it pass. A flaky check is a bug to find. Never widen a timeout to hide a failure.
