@@ -4,11 +4,13 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import tseslint from "typescript-eslint";
 
 export default defineConfig(
-  // Generated from crates/protocol. Its exact content is checked by a Rust test, and it is still type-checked.
+  // Generated from crates/protocol: its exact content is checked by a Rust test, and it is still type-checked.
+  // Fixtures stand in for users' projects, not our code: the fixture check builds each with its own settings.
   globalIgnores([
     "**/target/",
     "**/dist/",
     "packages/protocol/src/generated.ts",
+    "fixtures/",
   ]),
   {
     linterOptions: {

@@ -1,9 +1,11 @@
 #!/bin/sh
-# Installed by pnpm install. Checks the pushed branch names, then runs the same full check as CI.
+# Installed by pnpm install. Checks the pushed branch names, then runs the same full check as CI, and the fixtures that changed.
 node=node_modules/.bin/node
 if [ ! -x "$node" ]; then
   echo "✖ Dependencies are missing. Run pnpm install first." >&2
   exit 1
 fi
 "$node" tools/git-conventions/cli.ts pre-push || exit 1
-exec pnpm check
+pnpm check || exit 1
+# Fixture projects are slow to install and only affected by their own changes. CI checks them all.
+exec pnpm run fixtures --if-changed origin/main

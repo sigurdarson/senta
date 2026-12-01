@@ -1,6 +1,6 @@
 # 0015 Initial project support is narrow and stated plainly
 
-Status: accepted, 2026-12-01
+Status: accepted, 2026-12-01. The single-framework start is replaced by 0025, which starts with two.
 
 ## Context
 

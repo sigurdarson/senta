@@ -25,7 +25,8 @@
     "rust:build": "cargo build --workspace --locked",
     "rust:test": "cargo test --workspace --locked",
     "app:build": "pnpm --filter @senta/desktop run build",
-    "app:smoke": "pnpm --filter @senta/desktop run smoke"
+    "app:smoke": "pnpm --filter @senta/desktop run smoke",
+    "fixtures": "node tools/fixtures/cli.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
