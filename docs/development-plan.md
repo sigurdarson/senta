@@ -79,7 +79,8 @@ Each phase ends with exit criteria. Do not start a phase until the previous one 
 - Repository layout: applications, the daemon and its libraries, shared packages, fixture projects, documentation.
 - Strict settings for both languages, formatting, and linting.
 - Local hooks that run the same checks as CI.
-- CI with the two speeds described above, on all three platforms.
+- CI with the two speeds described above, on all three platforms, for pull requests into `main` and into feature branches.
+- Checks on branch names, commit messages, and pull request titles, so the git conventions in AGENTS.md hold without anyone having to remember them.
 - Protocol definition and generated client types, with one trivial message proving the round trip.
 - Fixture projects: a small set of real, representative projects the tool must handle.
 - Performance budgets wired in as failing checks.
