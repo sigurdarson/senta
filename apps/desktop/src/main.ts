@@ -13,7 +13,7 @@ import { CHANNELS, isConnectionStatus, isPageError } from "./bridge.ts";
 import budgets from "../budgets.json" with { type: "json" };
 import { overBudget } from "./budgets.ts";
 import { describeError, startErrorReporting } from "./error-reporting.ts";
-import { executableName, forThisPlatform } from "./platform.ts";
+import { executableName, forThisPlatform, platformName } from "./platform.ts";
 
 const SCHEME = "app";
 const SMOKE_TEST = process.argv.includes("--smoke-test");
@@ -246,7 +246,7 @@ async function main(): Promise<void> {
       );
       const startupMs = forThisPlatform(budgets.startupMs);
       if (startupMs === undefined) {
-        console.error(`smoke test: no startup budget for ${process.platform}`);
+        console.error(`smoke test: no startup budget for ${platformName()}`);
         void finish(1);
         return;
       }

@@ -3,6 +3,32 @@ import js from "@eslint/js";
 import { defineConfig, globalIgnores } from "eslint/config";
 import tseslint from "typescript-eslint";
 
+const PLATFORM_MESSAGE =
+  "Operating system and path format specifics belong in a platform.ts module (the platform boundary in AGENTS.md).";
+
+const platformProperties = [
+  ["process", "platform"],
+  ["os", "platform"],
+  ["os", "type"],
+  ["os", "EOL"],
+  ["path", "sep"],
+  ["path", "delimiter"],
+  ["path", "win32"],
+  ["path", "posix"],
+].map(([object, property]) => ({
+  object,
+  property,
+  message: PLATFORM_MESSAGE,
+}));
+
+const platformImports = ["node:os", "os", "node:path", "path"].map((name) => ({
+  name,
+  importNames: name.endsWith("os")
+    ? ["platform", "type", "release", "version", "machine", "EOL"]
+    : ["sep", "delimiter", "win32", "posix"],
+  message: PLATFORM_MESSAGE,
+}));
+
 export default defineConfig(
   // Generated from crates/protocol: its exact content is checked by a Rust test, and it is still type-checked.
   // Fixtures stand in for users' projects, not our code: the fixture check builds each with its own settings.
@@ -47,6 +73,25 @@ export default defineConfig(
         { assertionStyle: "never" },
       ],
       "@typescript-eslint/switch-exhaustiveness-check": "error",
+      // The platform boundary (AGENTS.md): only platform.ts modules may know the operating system,
+      // the path format, or the shell.
+      "no-restricted-properties": ["error", ...platformProperties],
+      "no-restricted-imports": ["error", { paths: platformImports }],
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "Property[key.name='shell'][value.value=true]",
+          message:
+            "Spawning through a shell assumes which shell exists. Pass the command and its arguments directly.",
+        },
+      ],
+    },
+  },
+  {
+    files: ["apps/*/src/platform.ts", "packages/*/src/platform.ts"],
+    rules: {
+      "no-restricted-properties": "off",
+      "no-restricted-imports": "off",
     },
   },
 );

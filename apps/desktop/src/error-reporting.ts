@@ -4,6 +4,7 @@
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { app, crashReporter } from "electron";
+import { platformName } from "./platform.ts";
 import {
   formatReport,
   KEPT_REPORTS,
@@ -58,7 +59,7 @@ export function startErrorReporting(): ErrorReporter {
           stack,
           details,
           appVersion: app.getVersion(),
-          platform: process.platform,
+          platform: platformName(),
         },
         secrets,
       );
