@@ -1,30 +1,99 @@
-// Runs the smoke test with a temporary data folder, and removes the folder once Electron has fully
-// exited. Chromium writes to its data folder while shutting down, so only a process that outlives the
-// app can clean up after it.
+// Runs the smoke test: launches the app three times, each with its own temporary data folder that is
+// removed once Electron has fully exited, then checks the median startup time and memory against the
+// budgets. Every launch must connect and report no errors. The median means one stalled CI machine
+// cannot fail the check, while a real regression, which slows every launch, still does (decision 0026).
 
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
+import budgets from "./budgets.json" with { type: "json" };
+import { median, overBudget, type Measurement } from "./src/budgets.ts";
+import { forThisPlatform, platformName } from "./src/platform.ts";
 
+const LAUNCHES = 3;
+const RESULT_PREFIX = "smoke result: ";
 const electronCli = createRequire(import.meta.url).resolve("electron/cli.js");
-const dataDir = mkdtempSync(join(tmpdir(), "senta-smoke-"));
 
-const child = spawn(
-  process.execPath,
-  [
-    electronCli,
-    import.meta.dirname,
-    "--smoke-test",
-    `--smoke-test-data=${dataDir}`,
-  ],
-  { stdio: "inherit" },
-);
-const code = await new Promise<number>((resolve) => {
-  child.once("exit", (exitCode) => {
-    resolve(exitCode ?? 1);
+function parseResult(line: string): Measurement | undefined {
+  const value: unknown = JSON.parse(line.slice(RESULT_PREFIX.length));
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    "startupMs" in value &&
+    "memoryMb" in value &&
+    typeof value.startupMs === "number" &&
+    typeof value.memoryMb === "number"
+  ) {
+    return { startupMs: value.startupMs, memoryMb: value.memoryMb };
+  }
+  return undefined;
+}
+
+async function launch(): Promise<Measurement | undefined> {
+  const dataDir = mkdtempSync(join(tmpdir(), "senta-smoke-"));
+  const child = spawn(
+    process.execPath,
+    [
+      electronCli,
+      import.meta.dirname,
+      "--smoke-test",
+      `--smoke-test-data=${dataDir}`,
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  let result: Measurement | undefined;
+  const exited = new Promise<number>((resolve) => {
+    child.once("exit", (exitCode) => {
+      resolve(exitCode ?? 1);
+    });
   });
-});
-rmSync(dataDir, { recursive: true, force: true });
-process.exitCode = code;
+  for await (const line of createInterface({ input: child.stdout })) {
+    if (line.startsWith(RESULT_PREFIX)) {
+      result = parseResult(line);
+    } else {
+      console.log(line);
+    }
+  }
+  const code = await exited;
+  rmSync(dataDir, { recursive: true, force: true });
+  return code === 0 ? result : undefined;
+}
+
+async function main(): Promise<number> {
+  const startupBudget = forThisPlatform(budgets.startupMs);
+  if (startupBudget === undefined) {
+    console.error(`smoke test: no startup budget for ${platformName()}`);
+    return 1;
+  }
+  const results: Measurement[] = [];
+  for (let run = 1; run <= LAUNCHES; run += 1) {
+    const result = await launch();
+    if (result === undefined) {
+      console.error(
+        `smoke test: launch ${String(run)} of ${String(LAUNCHES)} failed`,
+      );
+      return 1;
+    }
+    results.push(result);
+  }
+  const measured = {
+    startupMs: median(results.map((result) => result.startupMs)),
+    memoryMb: median(results.map((result) => result.memoryMb)),
+  };
+  console.log(
+    `smoke test: median of ${String(LAUNCHES)} launches: startup ${String(measured.startupMs)} ms, memory ${String(measured.memoryMb)} MB`,
+  );
+  const problems = overBudget(measured, {
+    startupMs: startupBudget,
+    memoryMb: budgets.memoryMb,
+  });
+  for (const problem of problems) {
+    console.error(`smoke test: over budget: ${problem}`);
+  }
+  return problems.length === 0 ? 0 : 1;
+}
+
+process.exitCode = await main();
