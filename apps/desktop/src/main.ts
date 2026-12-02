@@ -3,6 +3,7 @@
 // exits 0 on success or 1 on failure. CI uses this to prove the app launches and talks to the daemon.
 
 import { spawn, type ChildProcessByStdio } from "node:child_process";
+import { availableParallelism, totalmem } from "node:os";
 import { join, normalize, relative, isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
@@ -155,6 +156,25 @@ function phase(name: string): void {
 }
 
 /** Time since this process started, and the memory all of the app's processes hold right now. */
+/** Memory per process type, and the machine's shape, so a change in total memory can be traced. */
+function describeMemory(): string {
+  const byType = new Map<string, { count: number; kb: number }>();
+  for (const metric of app.getAppMetrics()) {
+    const entry = byType.get(metric.type) ?? { count: 0, kb: 0 };
+    byType.set(metric.type, {
+      count: entry.count + 1,
+      kb: entry.kb + metric.memory.workingSetSize,
+    });
+  }
+  const processes = [...byType]
+    .map(
+      ([type, { count, kb }]) =>
+        `${type} ×${String(count)} ${String(Math.round(kb / 1024))} MB`,
+    )
+    .join(", ");
+  return `${processes}; machine: ${String(availableParallelism())} CPUs, ${String(Math.round(totalmem() / 1024 ** 3))} GB`;
+}
+
 function measure(): { startupMs: number; memoryMb: number } {
   const workingSetKb = app
     .getAppMetrics()
@@ -255,6 +275,7 @@ async function main(): Promise<void> {
       console.log(
         `smoke test: startup phases: ${phases.map(([name, ms]) => `${name} ${String(ms)} ms`).join(", ")}`,
       );
+      console.log(`smoke test: memory by process: ${describeMemory()}`);
       // smoke.ts reads this line from each launch and checks the median against the budgets.
       console.log(`${SMOKE_RESULT_PREFIX}${JSON.stringify(measured)}`);
       void finish(0);
