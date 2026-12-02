@@ -1,0 +1,26 @@
+/* Design tokens. Components use these instead of raw values. */
+:root {
+  --color-background: #f8fafc;
+  --color-surface: #ffffff;
+  --color-text: #0f172a;
+  --color-muted: #64748b;
+  --color-accent: #4f46e5;
+  --color-border: #e2e8f0;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+
+  --radius-small: 6px;
+  --radius-large: 12px;
+
+  --font-body: system-ui, sans-serif;
+  --font-size-small: 13px;
+  --font-size-body: 15px;
+  --font-size-title: 22px;
+
+  --motion-duration: 180ms;
+  --motion-easing: cubic-bezier(0.2, 0, 0, 1);
+}
