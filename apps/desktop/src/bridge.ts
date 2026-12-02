@@ -11,14 +11,26 @@ export interface Bridge {
   daemon(): Promise<DaemonReady>;
   /** Tells the main process how connecting went. Used by the smoke test. */
   reportStatus(status: ConnectionStatus): void;
+  /** Records an error from the page in the local error reports. */
+  reportError(error: PageError): void;
+}
+
+export interface PageError {
+  message: string;
+  stack?: string;
 }
 
 // Must match the property declared on Window in renderer.ts.
 export const BRIDGE_KEY = "senta";
 
-export const CHANNELS: { readonly daemon: string; readonly status: string } = {
+export const CHANNELS: {
+  readonly daemon: string;
+  readonly status: string;
+  readonly error: string;
+} = {
   daemon: "daemon:connection",
   status: "daemon:status",
+  error: "page:error",
 };
 
 export function isConnectionStatus(value: unknown): value is ConnectionStatus {
@@ -32,5 +44,17 @@ export function isConnectionStatus(value: unknown): value is ConnectionStatus {
     value.state === "failed" &&
     "reason" in value &&
     typeof value.reason === "string"
+  );
+}
+
+export function isPageError(value: unknown): value is PageError {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "message" in value &&
+    typeof value.message === "string" &&
+    (!("stack" in value) ||
+      value.stack === undefined ||
+      typeof value.stack === "string")
   );
 }

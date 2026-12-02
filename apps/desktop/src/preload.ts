@@ -6,6 +6,7 @@ import {
   CHANNELS,
   type Bridge,
   type ConnectionStatus,
+  type PageError,
 } from "./bridge.ts";
 import type { DaemonReady } from "@senta/protocol";
 
@@ -26,6 +27,9 @@ const bridge: Bridge = {
   },
   reportStatus: (status: ConnectionStatus) => {
     ipcRenderer.send(CHANNELS.status, status);
+  },
+  reportError: (error: PageError) => {
+    ipcRenderer.send(CHANNELS.error, error);
   },
 };
 
