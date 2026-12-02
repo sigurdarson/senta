@@ -34,4 +34,5 @@ jobs:
           status=0
           node_modules/.bin/node tools/git-conventions/cli.ts title "$TITLE" || status=1
           node_modules/.bin/node tools/git-conventions/cli.ts branch "$BRANCH" || status=1
+          node_modules/.bin/node tools/git-conventions/cli.ts mergeable "$BRANCH" || status=1
           exit "$status"

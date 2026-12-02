@@ -8,6 +8,7 @@ export const BRANCH_TYPES: readonly string[] = [
   "refactor",
   "test",
   "ci",
+  "spike",
 ];
 
 export const PROTECTED_BRANCHES: readonly string[] = ["main"];
@@ -122,4 +123,15 @@ function parsePushedRefs(stdin: string): PushedRef[] {
     }
   }
   return refs;
+}
+
+const SPIKE_PREFIX = "spike/";
+
+/** Spike code is thrown away (docs/decisions/0028), so a spike branch must never merge. */
+export function checkMergeable(branch: string): string[] {
+  return branch.startsWith(SPIKE_PREFIX)
+    ? [
+        `"${branch}" is a spike. Spike branches are never merged. Record the finding in docs/decisions from a docs/ branch.`,
+      ]
+    : [];
 }

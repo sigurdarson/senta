@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import {
   checkBranchName,
+  checkMergeable,
   checkCommitMessage,
   checkPushedRefs,
   checkTitle,
@@ -27,7 +28,8 @@ function currentBranch(): string | undefined {
   return name === "" ? undefined : name;
 }
 
-const USAGE = "Use one of the commands branch, commit-msg, pre-push, or title.";
+const USAGE =
+  "Use one of the commands branch, commit-msg, mergeable, pre-push, or title.";
 
 function run(command: string | undefined, arg: string | undefined): string[] {
   switch (command) {
@@ -48,6 +50,10 @@ function run(command: string | undefined, arg: string | undefined): string[] {
     }
     case "pre-push":
       return checkPushedRefs(readFileSync(0, "utf8"));
+    case "mergeable":
+      return arg === undefined
+        ? ["mergeable needs the branch name to check."]
+        : checkMergeable(arg);
     case "title":
       return arg === undefined
         ? ["title needs the title to check."]

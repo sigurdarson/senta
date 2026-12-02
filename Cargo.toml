@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# Spike code is throwaway and never merged (docs/decisions/0028).
+exclude = ["spikes"]
 
 [workspace.package]
 edition = "2024"
