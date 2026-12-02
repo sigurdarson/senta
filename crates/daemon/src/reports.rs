@@ -60,7 +60,7 @@ pub fn write_report(
         "source": "daemon",
         "time": time,
         "daemonVersion": env!("CARGO_PKG_VERSION"),
-        "platform": std::env::consts::OS,
+        "platform": crate::platform::name(),
         "message": report.message,
         "location": report.location,
         "stack": report.backtrace,
