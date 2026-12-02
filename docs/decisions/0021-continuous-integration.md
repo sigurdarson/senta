@@ -19,7 +19,7 @@ The plan asks for CI on macOS, Windows, and Linux from the first commit, with tw
 ## Alternatives rejected
 
 - **Selecting only the checks a change can affect.** This is the intended form of the quick speed, but the whole check runs in seconds today. It becomes worth building when the measured cost of running everything is large enough to matter.
-- **Caching dependencies and build output now.** Caching is a moving part with its own failure modes. It will be added when measured run times justify it, with the numbers before and after.
+- **Caching downloads.** This was tried and measured. Restoring a cache of about 330 MB took 8 to 21 seconds, while a normal install took 1 to 9 seconds, so caching made runs slower. It also would not have covered the steps where network delays actually happened. Slow downloads are handled by separate limits on setup steps instead (0026). Build output is not cached either: compiling is part of what the check verifies, and its time is steady.
 - **Setup actions from third parties for pnpm, Node, or Rust.** They are convenient, but each one is a dependency that runs with access to the build. The tools the repository already pins do the same work.
 - **Running every platform on every pull request, including into feature branches.** It would make feedback on work in progress slower, while the pull request into `main` covers all platforms anyway.
 

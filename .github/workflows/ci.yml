@@ -25,33 +25,39 @@ jobs:
       matrix:
         os: ${{ fromJSON(github.base_ref == 'main' && '["ubuntu-26.04", "macos-26", "windows-2025"]' || '["ubuntu-26.04"]') }}
     runs-on: ${{ matrix.os }}
-    # CI stage budgets, set from measured run times. Raising one needs approval (decision 0026).
-    timeout-minutes: ${{ matrix.os == 'windows-2025' && 5 || matrix.os == 'macos-26' && 4 || 3 }}
+    # A backstop for the whole job. The budgets that matter are on the steps below.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Setup steps download from the network, whose speed we do not control. Each has its own limit,
+      # so a slow download cannot fail the budget for our code, but a hung one still stops.
       - name: Install pnpm
+        timeout-minutes: 5
         run: npm install --global "$(node -p "require('./package.json').packageManager")"
       - name: Install Rust
+        timeout-minutes: 5
         run: rustup toolchain install --no-self-update
       - name: Install dependencies
+        timeout-minutes: 5
         run: pnpm install
       - name: Allow Chromium's sandbox on Linux
         # Ubuntu restricts the unprivileged user namespaces Chromium's sandbox relies on. Allowing them
         # keeps the app fully sandboxed in CI instead of running it with --no-sandbox (decision 0024).
         if: runner.os == 'Linux'
         run: sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Check
-        # Linux runners have no display. The smoke test runs the app under a virtual one.
+      - name: Check and fixtures
+        # The CI stage budget: everything that runs our code, per platform. Raising one needs approval
+        # (decision 0026). Linux runners have no display, so the smoke test runs under a virtual one.
+        timeout-minutes: ${{ matrix.os == 'windows-2025' && 5 || matrix.os == 'macos-26' && 4 || 3 }}
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             xvfb-run --auto-servernum pnpm check
           else
             pnpm check
           fi
-      - name: Fixtures
-        run: pnpm run fixtures
+          pnpm run fixtures
 
   ok:
     name: CI ok
