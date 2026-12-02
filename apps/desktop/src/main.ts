@@ -149,6 +149,12 @@ function lockDown(window: BrowserWindow): void {
   );
 }
 
+/** Milliseconds since this process started, recorded at each startup phase for the smoke test. */
+const phases: [string, number][] = [];
+function phase(name: string): void {
+  phases.push([name, Math.round(process.uptime() * 1000)]);
+}
+
 /** Time since this process started, and the memory all of the app's processes hold right now. */
 function measure(): { startupMs: number; memoryMb: number } {
   const workingSetKb = app
@@ -181,7 +187,9 @@ async function finish(code: number): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  phase("main module loaded");
   await app.whenReady();
+  phase("electron ready");
   serveRenderer();
 
   app.on("render-process-gone", (_event, _contents, details) => {
@@ -216,6 +224,7 @@ async function main(): Promise<void> {
   const started = startDaemon();
   daemon = started.process;
   const ready = await started.ready;
+  phase("daemon ready");
   reporter.addSecret(ready.token);
   ipcMain.handle(CHANNELS.daemon, () => ready);
 
@@ -243,6 +252,9 @@ async function main(): Promise<void> {
       const measured = measure();
       console.log(
         `smoke test: connected to daemon ${status.daemonVersion} in ${String(measured.startupMs)} ms, using ${String(measured.memoryMb)} MB`,
+      );
+      console.log(
+        `smoke test: startup phases: ${phases.map(([name, ms]) => `${name} ${String(ms)} ms`).join(", ")}`,
       );
       const startupMs = forThisPlatform(budgets.startupMs);
       if (startupMs === undefined) {
@@ -274,6 +286,7 @@ async function main(): Promise<void> {
   });
   lockDown(window);
   await window.loadURL(`${SCHEME}://renderer/index.html`);
+  phase("page loaded");
 }
 
 main().catch((error: unknown) => {
