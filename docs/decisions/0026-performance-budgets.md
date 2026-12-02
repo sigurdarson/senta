@@ -1,0 +1,30 @@
+# 0026 Performance budgets
+
+Status: accepted, 2026-12-02
+
+## Context
+
+AGENTS.md makes budgets tests: startup time, memory use, time to open a workspace, and each CI stage have limits, exceeding one fails the build, and no limit is raised without approval. Phase 0 asks for these to be wired in as failing checks.
+
+## Decision
+
+- **Startup time** runs from the app process starting until its page is connected to the daemon. **Memory** is the total held by all of the app's processes at that moment. The smoke test measures both on every run, locally and in CI, and fails if either is over budget.
+- **Startup limits are per platform,** because a cold first launch on a fresh CI machine differs widely between platforms. One shared limit would be meaningless on the fastest. **The memory limit is shared,** because memory was steady across platforms and between runs.
+- **Each CI check job has a time limit per platform.** Waiting in the queue for a machine does not count.
+- **Limits were set from measurements,** taken from two CI runs on each platform, with about twice the slowest result as headroom. The tighter memory headroom reflects how steady memory was. The limits live next to what they govern, in the desktop app and in the CI workflow, and this record does not repeat them.
+- **Raising any limit needs approval,** with the measurement that justifies it.
+
+## Not covered yet
+
+- The daemon's own memory. It is small today, and measuring another process's memory needs a cross-platform method, which will be added when the daemon does real work.
+- Time to open a workspace. Workspaces arrive in Phase 2, and so does their budget.
+
+## Alternatives rejected
+
+- **One startup limit for every platform.** Simpler, but it would let Linux become many times slower before anything failed.
+- **Measuring without failing.** Numbers nobody is forced to look at drift. A budget only works as a test.
+- **Tighter limits.** They would catch smaller regressions, but cold-start noise on CI machines would cause failures, and each one would have to be investigated as a bug.
+
+## Revisit when
+
+A limit is hit by a real, accepted change, which needs approval and a measurement. Revisit also if CI machines change enough that the measurements no longer hold, or when the daemon and workspaces gain their own budgets.

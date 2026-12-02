@@ -4,3 +4,19 @@
 export function executableName(name: string): string {
   return process.platform === "win32" ? `${name}.exe` : name;
 }
+
+/** Values that differ by supported platform. */
+export interface PerPlatform<T> {
+  linux: T;
+  darwin: T;
+  win32: T;
+}
+
+/** The value for the platform this process runs on, or undefined on an unsupported platform. */
+export function forThisPlatform<T>(values: PerPlatform<T>): T | undefined {
+  const platform = process.platform;
+  if (platform === "linux" || platform === "darwin" || platform === "win32") {
+    return values[platform];
+  }
+  return undefined;
+}

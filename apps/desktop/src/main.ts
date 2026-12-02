@@ -10,7 +10,9 @@ import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, ipcMain, net, protocol, session } from "electron";
 import type { DaemonReady } from "@senta/protocol";
 import { CHANNELS, isConnectionStatus } from "./bridge.ts";
-import { executableName } from "./platform.ts";
+import budgets from "../budgets.json" with { type: "json" };
+import { overBudget } from "./budgets.ts";
+import { executableName, forThisPlatform } from "./platform.ts";
 
 const SCHEME = "app";
 const SMOKE_TEST = process.argv.includes("--smoke-test");
@@ -100,6 +102,17 @@ function lockDown(window: BrowserWindow): void {
   );
 }
 
+/** Time since this process started, and the memory all of the app's processes hold right now. */
+function measure(): { startupMs: number; memoryMb: number } {
+  const workingSetKb = app
+    .getAppMetrics()
+    .reduce((total, metric) => total + metric.memory.workingSetSize, 0);
+  return {
+    startupMs: Math.round(process.uptime() * 1000),
+    memoryMb: Math.round(workingSetKb / 1024),
+  };
+}
+
 async function finish(daemon: Daemon, code: number): Promise<void> {
   await stopDaemon(daemon);
   app.exit(code);
@@ -129,13 +142,29 @@ async function main(): Promise<void> {
         void finish(daemon.process, 1);
         return;
       }
-      const passed = status.state === "connected";
+      if (status.state === "failed") {
+        console.error(`smoke test: failed: ${status.reason}`);
+        void finish(daemon.process, 1);
+        return;
+      }
+      const measured = measure();
       console.log(
-        passed
-          ? `smoke test: connected to daemon ${status.daemonVersion}`
-          : `smoke test: failed: ${status.reason}`,
+        `smoke test: connected to daemon ${status.daemonVersion} in ${String(measured.startupMs)} ms, using ${String(measured.memoryMb)} MB`,
       );
-      void finish(daemon.process, passed ? 0 : 1);
+      const startupMs = forThisPlatform(budgets.startupMs);
+      if (startupMs === undefined) {
+        console.error(`smoke test: no startup budget for ${process.platform}`);
+        void finish(daemon.process, 1);
+        return;
+      }
+      const problems = overBudget(measured, {
+        startupMs,
+        memoryMb: budgets.memoryMb,
+      });
+      for (const problem of problems) {
+        console.error(`smoke test: over budget: ${problem}`);
+      }
+      void finish(daemon.process, problems.length === 0 ? 0 : 1);
     });
   }
 
