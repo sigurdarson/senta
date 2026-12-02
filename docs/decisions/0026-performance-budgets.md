@@ -10,7 +10,7 @@ AGENTS.md makes budgets tests: startup time, memory use, time to open a workspac
 
 - **Startup time** runs from the app process starting until its page is connected to the daemon. **Memory** is the total held by all of the app's processes at that moment. The smoke test measures both on every run, locally and in CI, and fails if either is over budget.
 - **Startup limits are per platform,** because a cold first launch on a fresh CI machine differs widely between platforms. One shared limit would be meaningless on the fastest. **The memory limit is shared,** because memory was steady across platforms and between runs.
-- **Each CI check job has a time limit per platform.** Waiting in the queue for a machine does not count.
+- **The CI stage budget covers the steps that run our code,** the full check and the fixtures, with a limit per platform. Setup steps that download from the network, such as installing pnpm, Rust, and the dependencies, each have their own separate limit. Network speed is outside our control: one install took 125 seconds instead of the usual 1 to 9, and another took 43 seconds. Those delays must not fail the budget for our code, but a download that hangs still stops. Waiting in the queue for a machine does not count.
 - **Limits were set from measurements,** taken from two CI runs on each platform, with about twice the slowest result as headroom. The tighter memory headroom reflects how steady memory was. The limits live next to what they govern, in the desktop app and in the CI workflow, and this record does not repeat them.
 - **Raising any limit needs approval,** with the measurement that justifies it.
 
