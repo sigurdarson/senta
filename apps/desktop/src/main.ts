@@ -100,6 +100,17 @@ function lockDown(window: BrowserWindow): void {
   );
 }
 
+/** Time since this process started, and the memory all of the app's processes hold right now. */
+function measure(): { startupMs: number; memoryMb: number } {
+  const workingSetKb = app
+    .getAppMetrics()
+    .reduce((total, metric) => total + metric.memory.workingSetSize, 0);
+  return {
+    startupMs: Math.round(process.uptime() * 1000),
+    memoryMb: Math.round(workingSetKb / 1024),
+  };
+}
+
 async function finish(daemon: Daemon, code: number): Promise<void> {
   await stopDaemon(daemon);
   app.exit(code);
@@ -129,13 +140,16 @@ async function main(): Promise<void> {
         void finish(daemon.process, 1);
         return;
       }
-      const passed = status.state === "connected";
+      if (status.state === "failed") {
+        console.error(`smoke test: failed: ${status.reason}`);
+        void finish(daemon.process, 1);
+        return;
+      }
+      const measured = measure();
       console.log(
-        passed
-          ? `smoke test: connected to daemon ${status.daemonVersion}`
-          : `smoke test: failed: ${status.reason}`,
+        `smoke test: connected to daemon ${status.daemonVersion} in ${String(measured.startupMs)} ms, using ${String(measured.memoryMb)} MB`,
       );
-      void finish(daemon.process, passed ? 0 : 1);
+      void finish(daemon.process, 0);
     });
   }
 
