@@ -72,7 +72,11 @@ These are settled unless a decision record says otherwise.
 
 Each phase ends with exit criteria. Do not start a phase until the previous one meets them.
 
+**Current phase: Phase 1, validation spikes.** Phase 0 met its exit criteria on 2026-12-02.
+
 ### Phase 0: Foundation
+
+**Status:** complete, 2026-12-02. Rules that only review can judge, such as that the daemon owns all state and that tests earn their place, are not enforced automatically.
 
 **Goal:** an empty application that passes through the whole pipeline.
 
