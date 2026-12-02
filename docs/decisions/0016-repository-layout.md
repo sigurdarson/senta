@@ -16,7 +16,7 @@ Phase 0 asks for a layout with places for applications, the daemon and its libra
 - `tools/` holds the repository's own tooling, such as the checks behind the git hooks. It is never shipped and nothing outside it imports from it.
 - The repository root holds only workspace-wide configuration and the single `check` entry point that runs every check.
 
-A folder is created when it first gets content, not ahead of time. The one-way dependency rule is enforced by a check in a later Phase 0 step, not by this layout alone.
+A folder is created when it first gets content, not ahead of time. The layout alone does not enforce the one-way dependency rule. A check in the full check does: nothing may depend on an app, workspaces may not reach into each other by path, and packages are used only through what they export.
 
 ## Alternatives rejected
 
