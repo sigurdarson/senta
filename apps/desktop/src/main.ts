@@ -10,14 +10,13 @@ import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, ipcMain, net, protocol, session } from "electron";
 import type { DaemonReady } from "@senta/protocol";
 import { CHANNELS, isConnectionStatus, isPageError } from "./bridge.ts";
-import budgets from "../budgets.json" with { type: "json" };
-import { overBudget } from "./budgets.ts";
 import { describeError, startErrorReporting } from "./error-reporting.ts";
-import { executableName, forThisPlatform } from "./platform.ts";
+import { executableName } from "./platform.ts";
 
 const SCHEME = "app";
 const SMOKE_TEST = process.argv.includes("--smoke-test");
 const SMOKE_TEST_TIMEOUT_MS = 30_000;
+const SMOKE_RESULT_PREFIX = "smoke result: ";
 
 const appRoot = join(import.meta.dirname, "..");
 const rendererRoot = join(appRoot, "dist", "renderer");
@@ -256,20 +255,9 @@ async function main(): Promise<void> {
       console.log(
         `smoke test: startup phases: ${phases.map(([name, ms]) => `${name} ${String(ms)} ms`).join(", ")}`,
       );
-      const startupMs = forThisPlatform(budgets.startupMs);
-      if (startupMs === undefined) {
-        console.error(`smoke test: no startup budget for ${process.platform}`);
-        void finish(1);
-        return;
-      }
-      const problems = overBudget(measured, {
-        startupMs,
-        memoryMb: budgets.memoryMb,
-      });
-      for (const problem of problems) {
-        console.error(`smoke test: over budget: ${problem}`);
-      }
-      void finish(problems.length === 0 ? 0 : 1);
+      // smoke.ts reads this line from each launch and checks the median against the budgets.
+      console.log(`${SMOKE_RESULT_PREFIX}${JSON.stringify(measured)}`);
+      void finish(0);
     });
   }
 
