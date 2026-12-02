@@ -35,6 +35,21 @@ jobs:
         run: npm install --global "$(node -p "require('./package.json').packageManager")"
       - name: Install Rust
         run: rustup toolchain install --no-self-update
+      - name: Locate caches
+        id: caches
+        run: echo "pnpm-store=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      # Downloads are cached so a slow network cannot push a job past its budget (decision 0021).
+      # A pull request can reuse its own caches; caches are only saved after a successful job.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.caches.outputs.pnpm-store }}
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ${{ runner.temp }}/electron
+          key: downloads-${{ runner.os }}-${{ hashFiles('**/pnpm-lock.yaml', 'Cargo.lock') }}
+          restore-keys: downloads-${{ runner.os }}-
       - name: Install dependencies
         run: pnpm install
       - name: Allow Chromium's sandbox on Linux
@@ -44,6 +59,8 @@ jobs:
         run: sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
       - name: Check
         # Linux runners have no display. The smoke test runs the app under a virtual one.
+        env:
+          electron_config_cache: ${{ runner.temp }}/electron
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             xvfb-run --auto-servernum pnpm check

@@ -19,7 +19,10 @@ The plan asks for CI on macOS, Windows, and Linux from the first commit, with tw
 ## Alternatives rejected
 
 - **Selecting only the checks a change can affect.** This is the intended form of the quick speed, but the whole check runs in seconds today. It becomes worth building when the measured cost of running everything is large enough to matter.
-- **Caching dependencies and build output now.** Caching is a moving part with its own failure modes. It will be added when measured run times justify it, with the numbers before and after.
+- **Caching build output.** Compiled Rust and bundled apps are not cached. Compiling is part of what the check verifies, and its time is steady.
+
+Downloads were not cached at first. That changed once a measurement justified it: one macOS job exceeded its budget because installing dependencies took 125 seconds instead of the usual 1 to 9. Downloads, meaning the pnpm store with the pinned Node runtime, the Cargo registry, and Electron's binary, are now cached per platform and keyed on the lockfiles.
+
 - **Setup actions from third parties for pnpm, Node, or Rust.** They are convenient, but each one is a dependency that runs with access to the build. The tools the repository already pins do the same work.
 - **Running every platform on every pull request, including into feature branches.** It would make feedback on work in progress slower, while the pull request into `main` covers all platforms anyway.
 
