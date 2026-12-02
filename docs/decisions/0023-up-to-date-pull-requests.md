@@ -10,11 +10,15 @@ Decision 0021 ran CI on every platform for pull requests into `main` and again a
 
 Pull requests into `main` must be up to date with `main` before they can merge. Their checks then run on exactly the code that lands, so the run after merging repeated work already done, and it is removed.
 
+## Jobs that never started
+
+GitHub sometimes cancels a macOS job after it waits 15 minutes without being assigned a machine. This happened three times in one day, and it blocks the pull request from merging. A job cancelled before it started has no result. Re-running it is not retrying a failing check, because nothing ran and there is nothing to override. Such jobs may be re-run. A job that started and then failed, or ran out of time, may never be re-run to make it pass. It is investigated as a bug.
+
 ## Alternatives rejected
 
 - **Switching to an older macOS image.** A guess with no evidence of more capacity, and it would test an older system.
 - **Leaving it.** `main` would keep showing failures that say nothing about the code.
-- **Re-running cancelled jobs.** It hides the problem, and AGENTS.md rules out retrying a check to make it pass.
+- **Re-running cancelled jobs after merging.** The run after merging was repeated work, so removing it was simpler than re-running it.
 
 ## Revisit when
 
