@@ -8,7 +8,7 @@
   "scripts": {
     "build": "node build.ts",
     "start": "electron .",
-    "smoke": "electron . --smoke-test"
+    "smoke": "node smoke.ts"
   },
   "dependencies": {
     "@senta/protocol": "workspace:*"

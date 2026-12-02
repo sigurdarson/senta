@@ -9,9 +9,10 @@ import type { Readable, Writable } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, ipcMain, net, protocol, session } from "electron";
 import type { DaemonReady } from "@senta/protocol";
-import { CHANNELS, isConnectionStatus } from "./bridge.ts";
+import { CHANNELS, isConnectionStatus, isPageError } from "./bridge.ts";
 import budgets from "../budgets.json" with { type: "json" };
 import { overBudget } from "./budgets.ts";
+import { describeError, startErrorReporting } from "./error-reporting.ts";
 import { executableName, forThisPlatform } from "./platform.ts";
 
 const SCHEME = "app";
@@ -30,6 +31,34 @@ const daemonPath = join(
   executableName("daemon"),
 );
 
+// A smoke test must not touch the real app data. smoke.ts passes a temporary folder and removes it.
+const smokeTestData = process.argv
+  .find((arg) => arg.startsWith("--smoke-test-data="))
+  ?.slice("--smoke-test-data=".length);
+if (SMOKE_TEST) {
+  if (smokeTestData === undefined) {
+    console.error(
+      "smoke test: run it through smoke.ts, which provides a temporary data folder",
+    );
+    process.exit(1);
+  }
+  app.setPath("userData", smokeTestData);
+}
+const reporter = startErrorReporting();
+
+process.on("uncaughtException", (error) => {
+  const { message, stack } = describeError(error);
+  reporter.report("main", message, stack);
+  console.error(error);
+  void finish(1);
+});
+process.on("unhandledRejection", (reason) => {
+  const { message, stack } = describeError(reason);
+  reporter.report("main", message, stack);
+  console.error(reason);
+  void finish(1);
+});
+
 protocol.registerSchemesAsPrivileged([
   {
     scheme: SCHEME,
@@ -39,9 +68,26 @@ protocol.registerSchemesAsPrivileged([
 
 type Daemon = ChildProcessByStdio<Writable, Readable, null>;
 
+let daemon: Daemon | undefined;
+let stopping = false;
+
 function startDaemon(): { process: Daemon; ready: Promise<DaemonReady> } {
   // The daemon exits when its standard input closes, so it cannot outlive this process.
-  const child = spawn(daemonPath, [], { stdio: ["pipe", "pipe", "inherit"] });
+  const child = spawn(daemonPath, ["--reports-dir", reporter.dir], {
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  child.once("exit", (code, signal) => {
+    if (stopping) {
+      return;
+    }
+    reporter.report("process", "the daemon exited unexpectedly", undefined, {
+      exitCode: code ?? -1,
+      signal: signal ?? "none",
+    });
+    if (SMOKE_TEST) {
+      void finish(1);
+    }
+  });
   const ready = (async (): Promise<DaemonReady> => {
     for await (const line of createInterface({ input: child.stdout })) {
       const parsed: unknown = JSON.parse(line);
@@ -62,15 +108,16 @@ function startDaemon(): { process: Daemon; ready: Promise<DaemonReady> } {
   return { process: child, ready };
 }
 
-function stopDaemon(daemon: Daemon): Promise<void> {
-  if (daemon.exitCode !== null) {
+function stopDaemon(child: Daemon | undefined): Promise<void> {
+  stopping = true;
+  if (child?.exitCode !== null || child.signalCode !== null) {
     return Promise.resolve();
   }
   return new Promise((resolve) => {
-    daemon.once("exit", () => {
+    child.once("exit", () => {
       resolve();
     });
-    daemon.stdin.end();
+    child.stdin.end();
   });
 }
 
@@ -113,8 +160,23 @@ function measure(): { startupMs: number; memoryMb: number } {
   };
 }
 
-async function finish(daemon: Daemon, code: number): Promise<void> {
+let finishing = false;
+
+/** Stops the daemon and exits. Later calls, for example from errors raised while exiting, do nothing. */
+async function finish(code: number): Promise<void> {
+  if (finishing) {
+    return;
+  }
+  finishing = true;
   await stopDaemon(daemon);
+  // Any error reported during a smoke test fails it.
+  if (SMOKE_TEST && reporter.written > 0) {
+    console.error(
+      `smoke test: ${String(reporter.written)} error report(s) written during the run`,
+    );
+    app.exit(1);
+    return;
+  }
   app.exit(code);
 }
 
@@ -122,29 +184,60 @@ async function main(): Promise<void> {
   await app.whenReady();
   serveRenderer();
 
-  const daemon = startDaemon();
-  const ready = await daemon.ready;
+  app.on("render-process-gone", (_event, _contents, details) => {
+    reporter.report(
+      "process",
+      `the page process is gone: ${details.reason}`,
+      undefined,
+      {
+        reason: details.reason,
+        exitCode: details.exitCode,
+      },
+    );
+  });
+  app.on("child-process-gone", (_event, details) => {
+    reporter.report(
+      "process",
+      `the ${details.type} process is gone: ${details.reason}`,
+      undefined,
+      {
+        type: details.type,
+        reason: details.reason,
+        exitCode: details.exitCode,
+      },
+    );
+  });
+  ipcMain.on(CHANNELS.error, (_event, error: unknown) => {
+    if (isPageError(error)) {
+      reporter.report("renderer", error.message, error.stack);
+    }
+  });
+
+  const started = startDaemon();
+  daemon = started.process;
+  const ready = await started.ready;
+  reporter.addSecret(ready.token);
   ipcMain.handle(CHANNELS.daemon, () => ready);
 
   app.on("window-all-closed", () => {
-    void finish(daemon.process, 0);
+    void finish(0);
   });
 
   if (SMOKE_TEST) {
     const timeout = setTimeout(() => {
       console.error("smoke test: the page did not connect in time");
-      void finish(daemon.process, 1);
+      void finish(1);
     }, SMOKE_TEST_TIMEOUT_MS);
     ipcMain.on(CHANNELS.status, (_event, status: unknown) => {
       clearTimeout(timeout);
       if (!isConnectionStatus(status)) {
         console.error("smoke test: the page sent an invalid status");
-        void finish(daemon.process, 1);
+        void finish(1);
         return;
       }
       if (status.state === "failed") {
         console.error(`smoke test: failed: ${status.reason}`);
-        void finish(daemon.process, 1);
+        void finish(1);
         return;
       }
       const measured = measure();
@@ -154,7 +247,7 @@ async function main(): Promise<void> {
       const startupMs = forThisPlatform(budgets.startupMs);
       if (startupMs === undefined) {
         console.error(`smoke test: no startup budget for ${process.platform}`);
-        void finish(daemon.process, 1);
+        void finish(1);
         return;
       }
       const problems = overBudget(measured, {
@@ -164,7 +257,7 @@ async function main(): Promise<void> {
       for (const problem of problems) {
         console.error(`smoke test: over budget: ${problem}`);
       }
-      void finish(daemon.process, problems.length === 0 ? 0 : 1);
+      void finish(problems.length === 0 ? 0 : 1);
     });
   }
 
@@ -184,6 +277,8 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
+  const { message, stack } = describeError(error);
+  reporter.report("main", message, stack);
   console.error(error);
-  app.exit(1);
+  void finish(1);
 });
