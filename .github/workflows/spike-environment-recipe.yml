@@ -1,0 +1,37 @@
+# Spike 1 (docs/decisions/0028): runs on this spike branch only and is never merged.
+name: Spike environment recipe
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  spike:
+    name: Spike (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, macos-26, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pnpm
+        run: npm install --global "$(node -p "require('./package.json').packageManager")"
+      - name: Install Rust
+        run: rustup toolchain install --no-self-update
+      - name: Build the spike
+        run: cargo build --release --manifest-path spikes/environment-recipe/Cargo.toml
+      - name: Vite with React, 10 cycles
+        run: spikes/environment-recipe/target/release/environment-recipe-spike vite-react 10 41000
+      - name: Next.js, 10 cycles
+        if: success() || failure()
+        run: spikes/environment-recipe/target/release/environment-recipe-spike next-app 10 41001
