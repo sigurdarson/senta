@@ -75,6 +75,17 @@ fn run(command: &mut Command, what: &str) -> Result<(), String> {
     }
 }
 
+/// Git in the repository. On Windows, long paths must be allowed explicitly, or deep dependency
+/// folders such as those Next.js installs cannot be deleted (paths over 260 characters).
+fn git(repo: &Path) -> Command {
+    let mut command = Command::new("git");
+    command.current_dir(repo);
+    if cfg!(windows) {
+        command.args(["-c", "core.longpaths=true"]);
+    }
+    command
+}
+
 fn http_ok(port: u16) -> bool {
     let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) else {
         return false;
@@ -101,8 +112,7 @@ fn cycle(repo: &Path, recipe: &Recipe, index: usize, port: u16) -> Cycle {
 
     let started = Instant::now();
     if let Err(e) = run(
-        Command::new("git")
-            .current_dir(repo)
+        git(repo)
             .args(["worktree", "add", "--detach", "--quiet"])
             .arg(&copy)
             .arg("HEAD"),
@@ -167,8 +177,7 @@ fn cycle(repo: &Path, recipe: &Recipe, index: usize, port: u16) -> Cycle {
     }
 
     if let Err(e) = run(
-        Command::new("git")
-            .current_dir(repo)
+        git(repo)
             .args(["worktree", "remove", "--force"])
             .arg(&copy),
         "git worktree remove",
