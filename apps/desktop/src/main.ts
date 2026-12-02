@@ -10,7 +10,9 @@ import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, ipcMain, net, protocol, session } from "electron";
 import type { DaemonReady } from "@senta/protocol";
 import { CHANNELS, isConnectionStatus } from "./bridge.ts";
-import { executableName } from "./platform.ts";
+import budgets from "../budgets.json" with { type: "json" };
+import { overBudget } from "./budgets.ts";
+import { executableName, forThisPlatform } from "./platform.ts";
 
 const SCHEME = "app";
 const SMOKE_TEST = process.argv.includes("--smoke-test");
@@ -149,7 +151,20 @@ async function main(): Promise<void> {
       console.log(
         `smoke test: connected to daemon ${status.daemonVersion} in ${String(measured.startupMs)} ms, using ${String(measured.memoryMb)} MB`,
       );
-      void finish(daemon.process, 0);
+      const startupMs = forThisPlatform(budgets.startupMs);
+      if (startupMs === undefined) {
+        console.error(`smoke test: no startup budget for ${process.platform}`);
+        void finish(daemon.process, 1);
+        return;
+      }
+      const problems = overBudget(measured, {
+        startupMs,
+        memoryMb: budgets.memoryMb,
+      });
+      for (const problem of problems) {
+        console.error(`smoke test: over budget: ${problem}`);
+      }
+      void finish(daemon.process, problems.length === 0 ? 0 : 1);
     });
   }
 

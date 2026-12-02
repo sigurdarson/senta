@@ -1,0 +1,4 @@
+{
+  "startupMs": { "linux": 600, "darwin": 4000, "win32": 2000 },
+  "memoryMb": 512
+}

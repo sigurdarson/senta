@@ -25,7 +25,8 @@ jobs:
       matrix:
         os: ${{ fromJSON(github.base_ref == 'main' && '["ubuntu-26.04", "macos-26", "windows-2025"]' || '["ubuntu-26.04"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    # CI stage budgets, set from measured run times. Raising one needs approval (decision 0026).
+    timeout-minutes: ${{ matrix.os == 'windows-2025' && 5 || matrix.os == 'macos-26' && 4 || 3 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
