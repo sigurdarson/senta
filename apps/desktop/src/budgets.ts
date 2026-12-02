@@ -24,3 +24,15 @@ export function overBudget(measured: Measurement, budget: Budget): string[] {
   }
   return problems;
 }
+
+/** The middle value. With an odd number of runs, one slow outlier cannot move it. */
+export function median(values: readonly number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  if (sorted.length === 0) {
+    return Number.NaN;
+  }
+  return sorted.length % 2 === 1
+    ? (sorted[middle] ?? Number.NaN)
+    : ((sorted[middle - 1] ?? Number.NaN) + (sorted[middle] ?? Number.NaN)) / 2;
+}
