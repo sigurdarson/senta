@@ -59,6 +59,28 @@ async function connect(api: Bridge): Promise<ConnectionStatus> {
   });
 }
 
+// Uncaught errors on the page go to the local error reports.
+window.addEventListener("error", (event) => {
+  const error: unknown = event.error;
+  window.senta.reportError({
+    message: event.message,
+    ...(error instanceof Error && error.stack !== undefined
+      ? { stack: error.stack }
+      : {}),
+  });
+});
+window.addEventListener("unhandledrejection", (event) => {
+  const reason: unknown = event.reason;
+  window.senta.reportError(
+    reason instanceof Error
+      ? {
+          message: reason.message,
+          ...(reason.stack === undefined ? {} : { stack: reason.stack }),
+        }
+      : { message: String(reason) },
+  );
+});
+
 async function start(): Promise<void> {
   const api = window.senta;
   const status = await connect(api).catch(
