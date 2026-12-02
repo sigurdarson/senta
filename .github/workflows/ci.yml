@@ -49,6 +49,8 @@ jobs:
           else
             pnpm check
           fi
+      - name: Fixtures
+        run: pnpm run fixtures
 
   ok:
     name: CI ok

@@ -53,7 +53,7 @@ These are settled unless a decision record says otherwise.
 - **The canvas is built in the interface layer.** No drawing engine. Frames are embedded pages, positioned and scaled.
 - **Build before buy for the core.** Buy only commodities such as sign-in and payments.
 - **Platforms.** macOS, Windows, and Linux are all supported. macOS is polished first, and all three are built and tested in CI from the first commit.
-- **Initial project support is narrow and stated plainly.** Start with one common web framework and one package manager. Widen only when the fixtures prove it.
+- **Initial project support is narrow and stated plainly.** Start with two common web frameworks, Vite with React and Next.js, and one package manager, pnpm. Widen only when the fixtures prove it.
 
 ## 3. Engineering philosophy
 

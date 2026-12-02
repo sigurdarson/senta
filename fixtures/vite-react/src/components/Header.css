@@ -1,0 +1,18 @@
+.header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: var(--space-4) var(--space-6);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.header-title {
+  margin: 0;
+  font-size: var(--font-size-title);
+}
+
+.header-meta {
+  color: var(--color-muted);
+  font-size: var(--font-size-small);
+}
