@@ -10,14 +10,13 @@ import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, ipcMain, net, protocol, session } from "electron";
 import type { DaemonReady } from "@senta/protocol";
 import { CHANNELS, isConnectionStatus, isPageError } from "./bridge.ts";
-import budgets from "../budgets.json" with { type: "json" };
-import { overBudget } from "./budgets.ts";
 import { describeError, startErrorReporting } from "./error-reporting.ts";
-import { executableName, forThisPlatform, platformName } from "./platform.ts";
+import { executableName } from "./platform.ts";
 
 const SCHEME = "app";
 const SMOKE_TEST = process.argv.includes("--smoke-test");
 const SMOKE_TEST_TIMEOUT_MS = 30_000;
+const SMOKE_RESULT_PREFIX = "smoke result: ";
 
 const appRoot = join(import.meta.dirname, "..");
 const rendererRoot = join(appRoot, "dist", "renderer");
@@ -149,6 +148,12 @@ function lockDown(window: BrowserWindow): void {
   );
 }
 
+/** Milliseconds since this process started, recorded at each startup phase for the smoke test. */
+const phases: [string, number][] = [];
+function phase(name: string): void {
+  phases.push([name, Math.round(process.uptime() * 1000)]);
+}
+
 /** Time since this process started, and the memory all of the app's processes hold right now. */
 function measure(): { startupMs: number; memoryMb: number } {
   const workingSetKb = app
@@ -181,7 +186,9 @@ async function finish(code: number): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  phase("main module loaded");
   await app.whenReady();
+  phase("electron ready");
   serveRenderer();
 
   app.on("render-process-gone", (_event, _contents, details) => {
@@ -216,6 +223,7 @@ async function main(): Promise<void> {
   const started = startDaemon();
   daemon = started.process;
   const ready = await started.ready;
+  phase("daemon ready");
   reporter.addSecret(ready.token);
   ipcMain.handle(CHANNELS.daemon, () => ready);
 
@@ -244,20 +252,12 @@ async function main(): Promise<void> {
       console.log(
         `smoke test: connected to daemon ${status.daemonVersion} in ${String(measured.startupMs)} ms, using ${String(measured.memoryMb)} MB`,
       );
-      const startupMs = forThisPlatform(budgets.startupMs);
-      if (startupMs === undefined) {
-        console.error(`smoke test: no startup budget for ${platformName()}`);
-        void finish(1);
-        return;
-      }
-      const problems = overBudget(measured, {
-        startupMs,
-        memoryMb: budgets.memoryMb,
-      });
-      for (const problem of problems) {
-        console.error(`smoke test: over budget: ${problem}`);
-      }
-      void finish(problems.length === 0 ? 0 : 1);
+      console.log(
+        `smoke test: startup phases: ${phases.map(([name, ms]) => `${name} ${String(ms)} ms`).join(", ")}`,
+      );
+      // smoke.ts reads this line from each launch and checks the median against the budgets.
+      console.log(`${SMOKE_RESULT_PREFIX}${JSON.stringify(measured)}`);
+      void finish(0);
     });
   }
 
@@ -274,6 +274,7 @@ async function main(): Promise<void> {
   });
   lockDown(window);
   await window.loadURL(`${SCHEME}://renderer/index.html`);
+  phase("page loaded");
 }
 
 main().catch((error: unknown) => {
