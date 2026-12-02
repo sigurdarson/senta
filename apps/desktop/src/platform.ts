@@ -1,5 +1,10 @@
 // The desktop app's platform boundary. Nothing else in the app may assume an operating system.
 
+/** The name of the operating system, for messages and reports only. Never branch on it elsewhere. */
+export function platformName(): string {
+  return process.platform;
+}
+
 /** The file name of an executable built by cargo, which adds ".exe" on Windows. */
 export function executableName(name: string): string {
   return process.platform === "win32" ? `${name}.exe` : name;

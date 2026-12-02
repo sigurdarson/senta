@@ -5,6 +5,7 @@
 //! that input, so the daemon never outlives the process that started it.
 
 mod handshake;
+mod platform;
 mod reports;
 mod token;
 
