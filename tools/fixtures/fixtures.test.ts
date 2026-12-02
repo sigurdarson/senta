@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fixtureOf, pnpmCommand, selectFixtures } from "./fixtures.ts";
 
@@ -39,4 +40,19 @@ await test("pnpm runs directly when it is an executable and through Node when it
     command: "/node",
     prefix: ["/x/pnpm.cjs"],
   });
+});
+
+await test("formatting skips what fixtures generate when they build or run", async () => {
+  const { getFileInfo } = await import("prettier");
+  const root = join(import.meta.dirname, "..", "..");
+  for (const generated of [
+    "fixtures/next-app/.next/build-manifest.json",
+    "fixtures/vite-react/dist/index.html",
+    "fixtures/vite-react/node_modules/react/package.json",
+  ]) {
+    const info = await getFileInfo(join(root, generated), {
+      ignorePath: [join(root, ".gitignore"), join(root, ".prettierignore")],
+    });
+    assert.equal(info.ignored, true, generated);
+  }
 });

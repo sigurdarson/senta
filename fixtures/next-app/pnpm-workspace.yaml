@@ -1,0 +1,2 @@
+# Makes this fixture its own project, separate from the repository's workspace.
+saveExact: true
