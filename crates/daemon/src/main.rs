@@ -5,9 +5,12 @@
 //! that input, so the daemon never outlives the process that started it.
 
 mod handshake;
+mod reports;
 mod token;
 
+use std::ffi::OsString;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -31,8 +34,26 @@ async fn main() -> ExitCode {
     }
 }
 
+/// Reads the command line. The only option is `--reports-dir <folder>`, where panic reports go.
+fn reports_dir(mut args: impl Iterator<Item = OsString>) -> Result<Option<PathBuf>, String> {
+    let mut dir = None;
+    while let Some(arg) = args.next() {
+        if arg == "--reports-dir" {
+            let value = args.next().ok_or("--reports-dir needs a folder")?;
+            dir = Some(PathBuf::from(value));
+        } else {
+            return Err(format!("unknown argument {}", arg.to_string_lossy()));
+        }
+    }
+    Ok(dir)
+}
+
 async fn run() -> Result<(), String> {
+    let reports_dir = reports_dir(std::env::args_os().skip(1))?;
     let token = token::generate().map_err(|e| format!("could not create a token: {e}"))?;
+    if let Some(dir) = reports_dir {
+        reports::install(dir, vec![token.0.clone()]);
+    }
     let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
         .await
         .map_err(|e| format!("could not listen: {e}"))?;
@@ -106,4 +127,31 @@ async fn serve(stream: TcpStream, token: Token) {
     }
     // No further messages exist yet. Keep the connection open until the client closes it.
     while let Some(Ok(_)) = socket.next().await {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> impl Iterator<Item = OsString> {
+        list.iter()
+            .map(OsString::from)
+            .collect::<Vec<_>>()
+            .into_iter()
+    }
+
+    #[test]
+    fn reads_the_reports_folder() {
+        assert_eq!(reports_dir(args(&[])).unwrap(), None);
+        assert_eq!(
+            reports_dir(args(&["--reports-dir", "some/folder"])).unwrap(),
+            Some(PathBuf::from("some/folder"))
+        );
+    }
+
+    #[test]
+    fn refuses_unknown_or_incomplete_arguments() {
+        assert!(reports_dir(args(&["--reports-dir"])).is_err());
+        assert!(reports_dir(args(&["--verbose"])).is_err());
+    }
 }
