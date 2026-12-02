@@ -1,3 +1,5 @@
 pnpm-lock.yaml
 # Generated from crates/protocol. Its exact content is checked by a Rust test, and it is still type-checked.
 packages/protocol/src/generated.ts
+# Spikes are throwaway code on branches that never merge (docs/decisions/0028).
+spikes/

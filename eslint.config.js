@@ -32,11 +32,13 @@ const platformImports = ["node:os", "os", "node:path", "path"].map((name) => ({
 export default defineConfig(
   // Generated from crates/protocol: its exact content is checked by a Rust test, and it is still type-checked.
   // Fixtures stand in for users' projects, not our code: the fixture check builds each with its own settings.
+  // Spikes are throwaway code on branches that never merge (docs/decisions/0028).
   globalIgnores([
     "**/target/",
     "**/dist/",
     "packages/protocol/src/generated.ts",
     "fixtures/",
+    "spikes/",
   ]),
   {
     linterOptions: {

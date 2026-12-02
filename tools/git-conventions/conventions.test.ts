@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   checkBranchName,
   checkCommitMessage,
+  checkMergeable,
   checkPushedRefs,
   checkTitle,
 } from "./conventions.ts";
@@ -19,6 +20,7 @@ await test("checkBranchName: accepts every type with a hyphenated purpose", () =
     "refactor/x",
     "test/fixture-2",
     "ci/local-hooks",
+    "spike/environment-recipe",
   ]) {
     assert.deepEqual(checkBranchName(name), [], name);
   }
@@ -134,4 +136,13 @@ await test("checkPushedRefs: ignores tags and deletions", () => {
 await test("checkPushedRefs: checks every line", () => {
   const input = `refs/heads/a ${SHA} refs/heads/feat/a ${ZERO}\nrefs/heads/b ${SHA} refs/heads/b ${ZERO}\nrefs/heads/c ${SHA} refs/heads/c ${ZERO}\n`;
   assert.equal(checkPushedRefs(input).length, 2);
+});
+
+await test("checkMergeable: spike branches can never merge, others can", () => {
+  assert.match(
+    checkMergeable("spike/environment-recipe").join(),
+    /never merged/,
+  );
+  assert.deepEqual(checkMergeable("feat/canvas"), []);
+  assert.deepEqual(checkMergeable("docs/spike-findings"), []);
 });

@@ -18,7 +18,8 @@ Read `docs/development-plan.md` before starting any task. It explains the produc
 
 ## Git
 
-- Name branches `<type>/<purpose>`, lowercase with hyphens. Types: `feat`, `fix`, `chore`, `docs`, `refactor`, `test`, `ci`.
+- Name branches `<type>/<purpose>`, lowercase with hyphens. Types: `feat`, `fix`, `chore`, `docs`, `refactor`, `test`, `ci`, `spike`.
+- Spike code lives on a `spike/` branch and is never merged. Its finding lands on `main` as a decision record.
 - Work that fits in one pull request branches from `main` and targets `main`.
 - Larger work gets a feature branch from `main`. Each part is its own branch, named `<type>/<feature>-<part>`, and its own pull request that targets the feature branch directly, never another part. When the work is complete, the feature branch merges into `main`.
 - Pull request titles are imperative, at most 72 characters, with no trailing period. Commit messages follow the same form.
