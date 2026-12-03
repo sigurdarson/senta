@@ -1,0 +1,43 @@
+# Spike 2 (docs/decisions/0028): runs on this spike branch only and is never merged.
+name: Spike live frames
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  spike:
+    name: Spike (${{ matrix.os }}, ${{ matrix.mode }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, macos-26, windows-2025]
+        mode: [iframes, views]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pnpm
+        run: npm install --global "$(node -p "require('./package.json').packageManager")"
+      - name: Install the spike
+        working-directory: spikes/live-frames
+        run: pnpm install
+      - name: Allow Chromium's sandbox on Linux
+        if: runner.os == 'Linux'
+        run: sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Run
+        working-directory: spikes/live-frames
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" ./node_modules/.bin/electron . ${{ matrix.mode }} 10
+          else
+            ./node_modules/.bin/electron . ${{ matrix.mode }} 10
+          fi
