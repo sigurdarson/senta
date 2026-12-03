@@ -1,0 +1,287 @@
+//! The daemon's state, in an embedded SQLite database (decisions 0011 and 0033).
+//!
+//! The schema has a version number. Each migration runs once, in order, inside a transaction, so a
+//! crash part-way through leaves the database at the previous version.
+
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+/// Each entry upgrades the schema by one version. Entries are never edited once released.
+const MIGRATIONS: &[&str] = &["CREATE TABLE copies (
+        id TEXT PRIMARY KEY,
+        repo TEXT NOT NULL,
+        path TEXT NOT NULL UNIQUE,
+        base TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('creating', 'ready', 'removing')),
+        created_at INTEGER NOT NULL
+    );"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyState {
+    /// Recorded before the copy is made, so a crash during creation can be cleaned up.
+    Creating,
+    Ready,
+    /// Recorded before the copy is removed, so a crash during removal can be finished.
+    Removing,
+}
+
+impl CopyState {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Creating => "creating",
+            Self::Ready => "ready",
+            Self::Removing => "removing",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "creating" => Some(Self::Creating),
+            "ready" => Some(Self::Ready),
+            "removing" => Some(Self::Removing),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyRecord {
+    pub id: String,
+    pub repo: PathBuf,
+    pub path: PathBuf,
+    pub base: String,
+    pub state: CopyState,
+    pub created_at_ms: i64,
+}
+
+#[derive(Debug)]
+pub enum StoreError {
+    Database(rusqlite::Error),
+    /// A path that is not valid Unicode, which the store cannot record faithfully.
+    Path(PathBuf),
+    /// A stored value the store does not recognise, which means the database was changed outside it.
+    Corrupt(String),
+}
+
+impl std::fmt::Display for StoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Database(error) => write!(f, "state database: {error}"),
+            Self::Path(path) => write!(f, "path is not valid Unicode: {}", path.display()),
+            Self::Corrupt(what) => write!(f, "state database holds an unexpected value: {what}"),
+        }
+    }
+}
+
+impl From<rusqlite::Error> for StoreError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+pub struct Store {
+    connection: Connection,
+}
+
+fn text(path: &Path) -> Result<&str, StoreError> {
+    path.to_str()
+        .ok_or_else(|| StoreError::Path(path.to_path_buf()))
+}
+
+impl Store {
+    /// Opens the database at `path`, creating it if needed, and brings its schema up to date.
+    ///
+    /// # Errors
+    /// If the database cannot be opened or migrated, or its schema is newer than this code.
+    pub fn open(path: &Path) -> Result<Self, StoreError> {
+        let mut connection = Connection::open(path)?;
+        connection.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
+        migrate(&mut connection)?;
+        Ok(Self { connection })
+    }
+
+    /// # Errors
+    /// If the database cannot be read or written.
+    pub fn schema_version(&self) -> Result<usize, StoreError> {
+        current_version(&self.connection)
+    }
+
+    /// # Errors
+    /// If the database cannot be read or written.
+    pub fn insert_copy(&self, copy: &CopyRecord) -> Result<(), StoreError> {
+        self.connection.execute(
+            "INSERT INTO copies (id, repo, path, base, state, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                copy.id,
+                text(&copy.repo)?,
+                text(&copy.path)?,
+                copy.base,
+                copy.state.as_str(),
+                copy.created_at_ms
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// # Errors
+    /// If the database cannot be read or written.
+    pub fn set_copy_state(&self, id: &str, state: CopyState) -> Result<(), StoreError> {
+        self.connection.execute(
+            "UPDATE copies SET state = ?1 WHERE id = ?2",
+            params![state.as_str(), id],
+        )?;
+        Ok(())
+    }
+
+    /// # Errors
+    /// If the database cannot be read or written.
+    pub fn delete_copy(&self, id: &str) -> Result<(), StoreError> {
+        self.connection
+            .execute("DELETE FROM copies WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    /// # Errors
+    /// If the database cannot be read or written.
+    pub fn copy(&self, id: &str) -> Result<Option<CopyRecord>, StoreError> {
+        self.connection
+            .query_row(
+                "SELECT id, repo, path, base, state, created_at FROM copies WHERE id = ?1",
+                params![id],
+                row_to_parts,
+            )
+            .optional()?
+            .map(record_from_parts)
+            .transpose()
+    }
+
+    /// # Errors
+    /// If the database cannot be read or written.
+    pub fn copies(&self) -> Result<Vec<CopyRecord>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, repo, path, base, state, created_at FROM copies ORDER BY created_at, id",
+        )?;
+        let rows = statement.query_map([], row_to_parts)?;
+        rows.map(|row| record_from_parts(row?)).collect()
+    }
+}
+
+type Parts = (String, String, String, String, String, i64);
+
+fn row_to_parts(row: &rusqlite::Row<'_>) -> rusqlite::Result<Parts> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+        row.get(5)?,
+    ))
+}
+
+fn record_from_parts(
+    (id, repo, path, base, state, created_at_ms): Parts,
+) -> Result<CopyRecord, StoreError> {
+    let state = CopyState::parse(&state)
+        .ok_or_else(|| StoreError::Corrupt(format!("copy state {state}")))?;
+    Ok(CopyRecord {
+        id,
+        repo: repo.into(),
+        path: path.into(),
+        base,
+        state,
+        created_at_ms,
+    })
+}
+
+fn current_version(connection: &Connection) -> Result<usize, StoreError> {
+    let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    usize::try_from(version).map_err(|_| StoreError::Corrupt(format!("schema version {version}")))
+}
+
+fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
+    let current = current_version(connection)?;
+    if current > MIGRATIONS.len() {
+        return Err(StoreError::Corrupt(format!(
+            "schema version {current} is newer than this daemon understands"
+        )));
+    }
+    for (index, sql) in MIGRATIONS.iter().enumerate().skip(current) {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(sql)?;
+        transaction.execute_batch(&format!("PRAGMA user_version = {}", index + 1))?;
+        transaction.commit()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::TempDir;
+    use std::path::PathBuf;
+
+    fn record(id: &str) -> CopyRecord {
+        CopyRecord {
+            id: id.into(),
+            repo: "/repo".into(),
+            path: format!("/copies/{id}").into(),
+            base: "HEAD".into(),
+            state: CopyState::Creating,
+            created_at_ms: 1,
+        }
+    }
+
+    #[test]
+    fn opening_creates_the_schema_once() {
+        let dir = TempDir::new("store-schema");
+        let path = dir.path().join("state.sqlite");
+        assert_eq!(
+            Store::open(&path).unwrap().schema_version().unwrap(),
+            MIGRATIONS.len()
+        );
+        assert_eq!(
+            Store::open(&path).unwrap().schema_version().unwrap(),
+            MIGRATIONS.len()
+        );
+    }
+
+    #[test]
+    fn records_survive_reopening() {
+        let dir = TempDir::new("store-reopen");
+        let path = dir.path().join("state.sqlite");
+        let store = Store::open(&path).unwrap();
+        store.insert_copy(&record("a")).unwrap();
+        store.set_copy_state("a", CopyState::Ready).unwrap();
+        drop(store);
+        let copy = Store::open(&path).unwrap().copy("a").unwrap().unwrap();
+        assert_eq!(copy.state, CopyState::Ready);
+        assert_eq!(copy.path, PathBuf::from("/copies/a"));
+    }
+
+    #[test]
+    fn a_newer_schema_is_refused_rather_than_misread() {
+        let dir = TempDir::new("store-newer");
+        let path = dir.path().join("state.sqlite");
+        drop(Store::open(&path).unwrap());
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("PRAGMA user_version = 999")
+            .unwrap();
+        assert!(matches!(Store::open(&path), Err(StoreError::Corrupt(_))));
+    }
+
+    #[test]
+    fn an_unknown_state_is_reported_as_corruption() {
+        let dir = TempDir::new("store-corrupt");
+        let path = dir.path().join("state.sqlite");
+        let store = Store::open(&path).unwrap();
+        store.insert_copy(&record("a")).unwrap();
+        store
+            .connection
+            .execute_batch("PRAGMA ignore_check_constraints = ON; UPDATE copies SET state = 'odd'")
+            .unwrap();
+        assert!(matches!(store.copy("a"), Err(StoreError::Corrupt(_))));
+    }
+}

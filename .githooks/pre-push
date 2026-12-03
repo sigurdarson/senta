@@ -1,5 +1,10 @@
 #!/bin/sh
 # Installed by pnpm install. Checks the pushed branch names, then runs the same full check as CI, and the fixtures that changed.
+# Git sets variables such as GIT_DIR for hooks. Clear them so nothing the checks run, such as tests
+# that create their own repositories, can act on this repository by mistake.
+unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT \
+  GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE \
+  GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR
 node=node_modules/.bin/node
 if [ ! -x "$node" ]; then
   echo "✖ Dependencies are missing. Run pnpm install first." >&2

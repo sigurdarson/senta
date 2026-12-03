@@ -2,6 +2,9 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import {
@@ -11,12 +14,21 @@ import {
   type DaemonReady,
 } from "./index.ts";
 
+// The daemon's data goes in a temporary folder, removed after the test, never the real one.
+const dataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-"));
 const daemon = spawn(
   "cargo",
-  ["run", "--quiet", "--locked", "--package", "daemon"],
-  {
-    stdio: ["pipe", "pipe", "inherit"],
-  },
+  [
+    "run",
+    "--quiet",
+    "--locked",
+    "--package",
+    "daemon",
+    "--",
+    "--data-dir",
+    dataDir,
+  ],
+  { stdio: ["pipe", "pipe", "inherit"] },
 );
 const exited = new Promise<number | null>((resolve) => {
   daemon.once("exit", (code) => {
@@ -148,3 +160,4 @@ await test(
 if (daemon.exitCode === null) {
   daemon.kill();
 }
+rmSync(dataDir, { recursive: true, force: true });
