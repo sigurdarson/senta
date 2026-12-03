@@ -1,0 +1,55 @@
+diff --git a/fixtures/vite-react/src/components/Header.css b/fixtures/vite-react/src/components/Header.css
+index 18f715d..5f5547f 100644
+--- a/fixtures/vite-react/src/components/Header.css
++++ b/fixtures/vite-react/src/components/Header.css
+@@ -7,11 +7,23 @@
+   background: var(--color-surface);
+ }
+ 
++.header-heading {
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-1);
++}
++
+ .header-title {
+   margin: 0;
+   font-size: var(--font-size-title);
+ }
+ 
++.header-updated {
++  margin: 0;
++  color: var(--color-muted);
++  font-size: var(--font-size-small);
++}
++
+ .header-meta {
+   color: var(--color-muted);
+   font-size: var(--font-size-small);
+diff --git a/fixtures/vite-react/src/components/Header.tsx b/fixtures/vite-react/src/components/Header.tsx
+index 9831dbf..29b0d01 100644
+--- a/fixtures/vite-react/src/components/Header.tsx
++++ b/fixtures/vite-react/src/components/Header.tsx
+@@ -1,10 +1,21 @@
++import { useState } from "react";
+ import { apiUrl } from "../api.ts";
+ import "./Header.css";
+ 
+ export function Header() {
++  const [lastUpdated] = useState(() => new Date());
++
+   return (
+     <header className="header">
+-      <h1 className="header-title">Team dashboard</h1>
++      <div className="header-heading">
++        <h1 className="header-title">Team dashboard</h1>
++        <p className="header-updated">
++          Last updated{" "}
++          <time dateTime={lastUpdated.toISOString()}>
++            {lastUpdated.toLocaleTimeString()}
++          </time>
++        </p>
++      </div>
+       <span className="header-meta">API: {apiUrl}</span>
+     </header>
+   );

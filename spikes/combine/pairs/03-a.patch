@@ -1,0 +1,54 @@
+diff --git a/fixtures/vite-react/src/App.tsx b/fixtures/vite-react/src/App.tsx
+index ab984c9..91c7e96 100644
+--- a/fixtures/vite-react/src/App.tsx
++++ b/fixtures/vite-react/src/App.tsx
+@@ -14,7 +14,7 @@ export default function App() {
+             <StatCard key={stat.label} stat={stat} />
+           ))}
+         </section>
+-        <Toggle label="Show archived projects" />
++        <Toggle label="Peek at old projects too" />
+       </main>
+     </>
+   );
+diff --git a/fixtures/vite-react/src/api.ts b/fixtures/vite-react/src/api.ts
+index dfec027..01cbf95 100644
+--- a/fixtures/vite-react/src/api.ts
++++ b/fixtures/vite-react/src/api.ts
+@@ -9,7 +9,7 @@ export interface Stat {
+ }
+ 
+ export const stats: Stat[] = [
+-  { label: "Active projects", value: "12", change: 2 },
+-  { label: "Open reviews", value: "5", change: -1 },
+-  { label: "Deploys this week", value: "31", change: 8 },
++  { label: "Stuff on the go", value: "12", change: 2 },
++  { label: "Waiting for a look", value: "5", change: -1 },
++  { label: "Shipped this week", value: "31", change: 8 },
+ ];
+diff --git a/fixtures/vite-react/src/components/Header.tsx b/fixtures/vite-react/src/components/Header.tsx
+index 9831dbf..eb528ae 100644
+--- a/fixtures/vite-react/src/components/Header.tsx
++++ b/fixtures/vite-react/src/components/Header.tsx
+@@ -4,7 +4,7 @@ import "./Header.css";
+ export function Header() {
+   return (
+     <header className="header">
+-      <h1 className="header-title">Team dashboard</h1>
++      <h1 className="header-title">Hey team, here's the scoop!</h1>
+       <span className="header-meta">API: {apiUrl}</span>
+     </header>
+   );
+diff --git a/fixtures/vite-react/src/components/StatCard.tsx b/fixtures/vite-react/src/components/StatCard.tsx
+index 78a6d29..40d787b 100644
+--- a/fixtures/vite-react/src/components/StatCard.tsx
++++ b/fixtures/vite-react/src/components/StatCard.tsx
+@@ -9,7 +9,7 @@ export function StatCard({ stat }: { stat: Stat }) {
+       <strong className="stat-card-value">{stat.value}</strong>
+       <span className={`stat-card-change stat-card-change-${direction}`}>
+         {stat.change >= 0 ? "+" : ""}
+-        {stat.change} this week
++        {stat.change} since last week
+       </span>
+     </article>
+   );

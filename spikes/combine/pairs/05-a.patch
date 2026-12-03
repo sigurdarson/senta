@@ -1,0 +1,66 @@
+diff --git a/fixtures/vite-react/src/App.tsx b/fixtures/vite-react/src/App.tsx
+index ab984c9..1cf0905 100644
+--- a/fixtures/vite-react/src/App.tsx
++++ b/fixtures/vite-react/src/App.tsx
+@@ -1,3 +1,4 @@
++import { useState } from "react";
+ import { stats } from "./api.ts";
+ import { Header } from "./components/Header.tsx";
+ import { StatCard } from "./components/StatCard.tsx";
+@@ -5,16 +6,24 @@ import { Toggle } from "./components/Toggle.tsx";
+ import "./App.css";
+ 
+ export default function App() {
++  const [hideNegative, setHideNegative] = useState(false);
++  const visibleStats = hideNegative
++    ? stats.filter((stat) => stat.change >= 0)
++    : stats;
+   return (
+     <>
+       <Header />
+       <main className="app">
+         <section className="app-stats">
+-          {stats.map((stat) => (
++          {visibleStats.map((stat) => (
+             <StatCard key={stat.label} stat={stat} />
+           ))}
+         </section>
+-        <Toggle label="Show archived projects" />
++        <Toggle
++          label="Hide stats that went down"
++          on={hideNegative}
++          onChange={setHideNegative}
++        />
+       </main>
+     </>
+   );
+diff --git a/fixtures/vite-react/src/components/Toggle.tsx b/fixtures/vite-react/src/components/Toggle.tsx
+index a8eea7f..34279c9 100644
+--- a/fixtures/vite-react/src/components/Toggle.tsx
++++ b/fixtures/vite-react/src/components/Toggle.tsx
+@@ -1,15 +1,21 @@
+-import { useState } from "react";
+ import "./Toggle.css";
+ 
+-export function Toggle({ label }: { label: string }) {
+-  const [on, setOn] = useState(false);
++export function Toggle({
++  label,
++  on,
++  onChange,
++}: {
++  label: string;
++  on: boolean;
++  onChange: (on: boolean) => void;
++}) {
+   return (
+     <button
+       type="button"
+       className="toggle"
+       aria-pressed={on}
+       onClick={() => {
+-        setOn(!on);
++        onChange(!on);
+       }}
+     >
+       <span className="toggle-track">

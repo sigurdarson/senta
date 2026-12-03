@@ -1,0 +1,67 @@
+diff --git a/fixtures/vite-react/src/components/Header.css b/fixtures/vite-react/src/components/Header.css
+index 18f715d..5dee13d 100644
+--- a/fixtures/vite-react/src/components/Header.css
++++ b/fixtures/vite-react/src/components/Header.css
+@@ -1,6 +1,6 @@
+ .header {
+   display: flex;
+-  align-items: baseline;
++  align-items: center;
+   justify-content: space-between;
+   padding: var(--space-4) var(--space-6);
+   border-bottom: 1px solid var(--color-border);
+@@ -12,7 +12,33 @@
+   font-size: var(--font-size-title);
+ }
+ 
++.header-end {
++  display: flex;
++  align-items: center;
++  gap: var(--space-4);
++}
++
+ .header-meta {
+   color: var(--color-muted);
+   font-size: var(--font-size-small);
+ }
++
++.header-search {
++  padding: var(--space-2) var(--space-3);
++  border: 1px solid var(--color-border);
++  border-radius: var(--radius-small);
++  background: var(--color-background);
++  color: var(--color-text);
++  font-family: var(--font-body);
++  font-size: var(--font-size-body);
++  transition: border-color var(--motion-duration) var(--motion-easing);
++}
++
++.header-search::placeholder {
++  color: var(--color-muted);
++}
++
++.header-search:focus {
++  outline: none;
++  border-color: var(--color-accent);
++}
+diff --git a/fixtures/vite-react/src/components/Header.tsx b/fixtures/vite-react/src/components/Header.tsx
+index 9831dbf..d4fd8c2 100644
+--- a/fixtures/vite-react/src/components/Header.tsx
++++ b/fixtures/vite-react/src/components/Header.tsx
+@@ -5,7 +5,15 @@ export function Header() {
+   return (
+     <header className="header">
+       <h1 className="header-title">Team dashboard</h1>
+-      <span className="header-meta">API: {apiUrl}</span>
++      <div className="header-end">
++        <span className="header-meta">API: {apiUrl}</span>
++        <input
++          className="header-search"
++          type="search"
++          placeholder="Search"
++          aria-label="Search"
++        />
++      </div>
+     </header>
+   );
+ }

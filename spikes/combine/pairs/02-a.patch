@@ -1,0 +1,117 @@
+diff --git a/fixtures/vite-react/src/App.css b/fixtures/vite-react/src/App.css
+index 897cc5a..1c6e4b9 100644
+--- a/fixtures/vite-react/src/App.css
++++ b/fixtures/vite-react/src/App.css
+@@ -6,7 +6,10 @@
+ }
+ 
+ .app-stats {
+-  display: grid;
+-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+-  gap: var(--space-4);
++  margin: 0;
++  padding: var(--space-1) 0;
++  list-style: none;
++  border: 1px solid var(--color-border);
++  border-radius: var(--radius-large);
++  background: var(--color-surface);
+ }
+diff --git a/fixtures/vite-react/src/App.tsx b/fixtures/vite-react/src/App.tsx
+index ab984c9..1f72fce 100644
+--- a/fixtures/vite-react/src/App.tsx
++++ b/fixtures/vite-react/src/App.tsx
+@@ -9,11 +9,11 @@ export default function App() {
+     <>
+       <Header />
+       <main className="app">
+-        <section className="app-stats">
++        <ul className="app-stats">
+           {stats.map((stat) => (
+             <StatCard key={stat.label} stat={stat} />
+           ))}
+-        </section>
++        </ul>
+         <Toggle label="Show archived projects" />
+       </main>
+     </>
+diff --git a/fixtures/vite-react/src/components/StatCard.css b/fixtures/vite-react/src/components/StatCard.css
+index 59bd08f..7c1f35b 100644
+--- a/fixtures/vite-react/src/components/StatCard.css
++++ b/fixtures/vite-react/src/components/StatCard.css
+@@ -1,26 +1,33 @@
+-.stat-card {
++.stat-row {
+   display: flex;
+-  flex-direction: column;
+-  gap: var(--space-2);
+-  padding: var(--space-4);
+-  border: 1px solid var(--color-border);
+-  border-radius: var(--radius-large);
+-  background: var(--color-surface);
++  align-items: center;
++  gap: var(--space-3);
++  padding: var(--space-2) var(--space-4);
+ }
+ 
+-.stat-card-label {
++.stat-row + .stat-row {
++  border-top: 1px solid var(--color-border);
++}
++
++.stat-row-label {
++  flex: 1;
+   color: var(--color-muted);
+   font-size: var(--font-size-small);
+ }
+ 
+-.stat-card-value {
+-  font-size: var(--font-size-title);
++.stat-row-value {
++  font-size: var(--font-size-body);
++}
++
++.stat-row-trend {
++  font-size: var(--font-size-small);
++  line-height: 1;
+ }
+ 
+-.stat-card-change-up {
++.stat-row-trend-up {
+   color: #15803d;
+ }
+ 
+-.stat-card-change-down {
++.stat-row-trend-down {
+   color: #b91c1c;
+ }
+diff --git a/fixtures/vite-react/src/components/StatCard.tsx b/fixtures/vite-react/src/components/StatCard.tsx
+index 78a6d29..a8bca24 100644
+--- a/fixtures/vite-react/src/components/StatCard.tsx
++++ b/fixtures/vite-react/src/components/StatCard.tsx
+@@ -3,14 +3,19 @@ import "./StatCard.css";
+ 
+ export function StatCard({ stat }: { stat: Stat }) {
+   const direction = stat.change >= 0 ? "up" : "down";
++  const changeText = `${stat.change >= 0 ? "+" : ""}${String(stat.change)} this week`;
+   return (
+-    <article className="stat-card">
+-      <span className="stat-card-label">{stat.label}</span>
+-      <strong className="stat-card-value">{stat.value}</strong>
+-      <span className={`stat-card-change stat-card-change-${direction}`}>
+-        {stat.change >= 0 ? "+" : ""}
+-        {stat.change} this week
++    <li className="stat-row">
++      <span className="stat-row-label">{stat.label}</span>
++      <strong className="stat-row-value">{stat.value}</strong>
++      <span
++        className={`stat-row-trend stat-row-trend-${direction}`}
++        role="img"
++        aria-label={changeText}
++        title={changeText}
++      >
++        {direction === "up" ? "▲" : "▼"}
+       </span>
+-    </article>
++    </li>
+   );
+ }

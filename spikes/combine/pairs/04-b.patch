@@ -1,0 +1,10 @@
+diff --git a/fixtures/vite-react/src/api.ts b/fixtures/vite-react/src/api.ts
+index dfec027..74e6fa6 100644
+--- a/fixtures/vite-react/src/api.ts
++++ b/fixtures/vite-react/src/api.ts
+@@ -12,4 +12,5 @@ export const stats: Stat[] = [
+   { label: "Active projects", value: "12", change: 2 },
+   { label: "Open reviews", value: "5", change: -1 },
+   { label: "Deploys this week", value: "31", change: 8 },
++  { label: "Failed deploys", value: "2", change: -1 },
+ ];

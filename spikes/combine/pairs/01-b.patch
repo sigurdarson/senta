@@ -1,0 +1,129 @@
+diff --git a/fixtures/vite-react/src/App.css b/fixtures/vite-react/src/App.css
+index 897cc5a..1f64db5 100644
+--- a/fixtures/vite-react/src/App.css
++++ b/fixtures/vite-react/src/App.css
+@@ -1,4 +1,11 @@
++.app-layout {
++  display: flex;
++  min-height: calc(100vh - 64px);
++}
++
+ .app {
++  flex: 1;
++  min-width: 0;
+   display: flex;
+   flex-direction: column;
+   gap: var(--space-6);
+diff --git a/fixtures/vite-react/src/App.tsx b/fixtures/vite-react/src/App.tsx
+index ab984c9..ee48379 100644
+--- a/fixtures/vite-react/src/App.tsx
++++ b/fixtures/vite-react/src/App.tsx
+@@ -1,5 +1,6 @@
+ import { stats } from "./api.ts";
+ import { Header } from "./components/Header.tsx";
++import { Sidebar } from "./components/Sidebar.tsx";
+ import { StatCard } from "./components/StatCard.tsx";
+ import { Toggle } from "./components/Toggle.tsx";
+ import "./App.css";
+@@ -8,14 +9,17 @@ export default function App() {
+   return (
+     <>
+       <Header />
+-      <main className="app">
+-        <section className="app-stats">
+-          {stats.map((stat) => (
+-            <StatCard key={stat.label} stat={stat} />
+-          ))}
+-        </section>
+-        <Toggle label="Show archived projects" />
+-      </main>
++      <div className="app-layout">
++        <Sidebar />
++        <main className="app">
++          <section className="app-stats">
++            {stats.map((stat) => (
++              <StatCard key={stat.label} stat={stat} />
++            ))}
++          </section>
++          <Toggle label="Show archived projects" />
++        </main>
++      </div>
+     </>
+   );
+ }
+diff --git a/fixtures/vite-react/src/components/Sidebar.css b/fixtures/vite-react/src/components/Sidebar.css
+new file mode 100644
+index 0000000..e6574d1
+--- /dev/null
++++ b/fixtures/vite-react/src/components/Sidebar.css
+@@ -0,0 +1,37 @@
++.sidebar {
++  flex: 0 0 200px;
++  padding: var(--space-4);
++  border-right: 1px solid var(--color-border);
++  background: var(--color-surface);
++}
++
++.sidebar-list {
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-1);
++  margin: 0;
++  padding: 0;
++  list-style: none;
++}
++
++.sidebar-link {
++  display: block;
++  padding: var(--space-2) var(--space-3);
++  border-radius: var(--radius-small);
++  color: var(--color-muted);
++  text-decoration: none;
++  transition:
++    background var(--motion-duration) var(--motion-easing),
++    color var(--motion-duration) var(--motion-easing);
++}
++
++.sidebar-link:hover {
++  background: var(--color-background);
++  color: var(--color-text);
++}
++
++.sidebar-link[aria-current="page"] {
++  background: var(--color-background);
++  color: var(--color-accent);
++  font-weight: 600;
++}
+diff --git a/fixtures/vite-react/src/components/Sidebar.tsx b/fixtures/vite-react/src/components/Sidebar.tsx
+new file mode 100644
+index 0000000..16b3cae
+--- /dev/null
++++ b/fixtures/vite-react/src/components/Sidebar.tsx
+@@ -0,0 +1,27 @@
++import "./Sidebar.css";
++
++const links = [
++  { label: "Overview", href: "#overview" },
++  { label: "Projects", href: "#projects" },
++  { label: "Settings", href: "#settings" },
++];
++
++export function Sidebar() {
++  return (
++    <nav className="sidebar" aria-label="Main">
++      <ul className="sidebar-list">
++        {links.map((link, index) => (
++          <li key={link.label}>
++            <a
++              className="sidebar-link"
++              href={link.href}
++              aria-current={index === 0 ? "page" : undefined}
++            >
++              {link.label}
++            </a>
++          </li>
++        ))}
++      </ul>
++    </nav>
++  );
++}

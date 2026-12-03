@@ -1,0 +1,55 @@
+diff --git a/fixtures/next-app/app/components/ReleaseCard.module.css b/fixtures/next-app/app/components/ReleaseCard.module.css
+index 86e3a83..6c4c896 100644
+--- a/fixtures/next-app/app/components/ReleaseCard.module.css
++++ b/fixtures/next-app/app/components/ReleaseCard.module.css
+@@ -3,6 +3,15 @@
+   border: 1px solid var(--color-border);
+   border-radius: var(--radius);
+   background: var(--color-surface);
++  border-left-width: var(--border-width-accent);
++}
++
++.minor {
++  border-left-color: var(--color-release-minor);
++}
++
++.patch {
++  border-left-color: var(--color-release-patch);
+ }
+ 
+ .meta {
+diff --git a/fixtures/next-app/app/components/ReleaseCard.tsx b/fixtures/next-app/app/components/ReleaseCard.tsx
+index 442cacc..d4162bd 100644
+--- a/fixtures/next-app/app/components/ReleaseCard.tsx
++++ b/fixtures/next-app/app/components/ReleaseCard.tsx
+@@ -1,9 +1,14 @@
+ import type { Release } from "../releases";
+ import styles from "./ReleaseCard.module.css";
+ 
++function isMinorRelease(version: string): boolean {
++  return version.split(".")[2] === "0";
++}
++
+ export function ReleaseCard({ release }: { release: Release }) {
++  const kind = isMinorRelease(release.version) ? styles.minor : styles.patch;
+   return (
+-    <article className={styles.card}>
++    <article className={`${styles.card} ${kind}`}>
+       <span className={styles.meta}>{release.date}</span>
+       <h2 className={styles.version}>{release.version}</h2>
+       <p>{release.summary}</p>
+diff --git a/fixtures/next-app/app/globals.css b/fixtures/next-app/app/globals.css
+index 3e766f3..9992d67 100644
+--- a/fixtures/next-app/app/globals.css
++++ b/fixtures/next-app/app/globals.css
+@@ -6,6 +6,10 @@
+   --color-muted: #78716c;
+   --color-accent: #0f766e;
+   --color-border: #e7e5e4;
++  --color-release-minor: #16a34a;
++  --color-release-patch: #2563eb;
++
++  --border-width-accent: 4px;
+ 
+   --space-2: 8px;
+   --space-3: 12px;

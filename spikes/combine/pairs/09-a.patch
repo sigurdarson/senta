@@ -1,0 +1,87 @@
+diff --git a/fixtures/next-app/app/components/SubscribeButton.module.css b/fixtures/next-app/app/components/SubscribeButton.module.css
+index f703d9d..6fd68da 100644
+--- a/fixtures/next-app/app/components/SubscribeButton.module.css
++++ b/fixtures/next-app/app/components/SubscribeButton.module.css
+@@ -1,5 +1,11 @@
+-.button {
++.wrapper {
++  display: flex;
++  align-items: center;
++  gap: var(--space-3);
+   margin-bottom: var(--space-4);
++}
++
++.button {
+   padding: var(--space-2) var(--space-4);
+   border: 1px solid var(--color-accent);
+   border-radius: var(--radius);
+@@ -16,3 +22,8 @@
+   background: var(--color-accent);
+   color: var(--color-surface);
+ }
++
++.confirmation {
++  color: var(--color-accent);
++  font-size: var(--font-size-small);
++}
+diff --git a/fixtures/next-app/app/components/SubscribeButton.tsx b/fixtures/next-app/app/components/SubscribeButton.tsx
+index f800f2d..d0d30f3 100644
+--- a/fixtures/next-app/app/components/SubscribeButton.tsx
++++ b/fixtures/next-app/app/components/SubscribeButton.tsx
+@@ -1,21 +1,44 @@
+ "use client";
+ 
+-import { useState } from "react";
++import { useEffect, useState } from "react";
+ import styles from "./SubscribeButton.module.css";
+ 
++const CONFIRMATION_DURATION_MS = 3000;
++
+ export function SubscribeButton() {
+   const [subscribed, setSubscribed] = useState(false);
++  const [showConfirmation, setShowConfirmation] = useState(false);
++
++  useEffect(() => {
++    if (!showConfirmation) {
++      return;
++    }
++    const timer = setTimeout(() => {
++      setShowConfirmation(false);
++    }, CONFIRMATION_DURATION_MS);
++    return () => {
++      clearTimeout(timer);
++    };
++  }, [showConfirmation]);
++
+   return (
+-    <button
+-      type="button"
+-      className={
+-        subscribed ? `${styles.button} ${styles.subscribed}` : styles.button
+-      }
+-      onClick={() => {
+-        setSubscribed(!subscribed);
+-      }}
+-    >
+-      {subscribed ? "Subscribed" : "Subscribe to updates"}
+-    </button>
++    <div className={styles.wrapper}>
++      <button
++        type="button"
++        className={
++          subscribed ? `${styles.button} ${styles.subscribed}` : styles.button
++        }
++        onClick={() => {
++          const next = !subscribed;
++          setSubscribed(next);
++          setShowConfirmation(next);
++        }}
++      >
++        {subscribed ? "Subscribed" : "Subscribe to updates"}
++      </button>
++      <span className={styles.confirmation} role="status" aria-live="polite">
++        {showConfirmation ? "Subscribed!" : ""}
++      </span>
++    </div>
+   );
+ }

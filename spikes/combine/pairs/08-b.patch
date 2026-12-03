@@ -1,0 +1,33 @@
+diff --git a/fixtures/next-app/app/page.module.css b/fixtures/next-app/app/page.module.css
+index d842057..b0d86d3 100644
+--- a/fixtures/next-app/app/page.module.css
++++ b/fixtures/next-app/app/page.module.css
+@@ -10,10 +10,26 @@
+ }
+ 
+ .list {
+-  display: flex;
+-  flex-direction: column;
++  display: grid;
++  grid-template-columns: 1fr;
+   gap: var(--space-3);
+   margin: 0;
+   padding: 0;
+   list-style: none;
+ }
++
++/* Let each card fill its grid cell so cards in a row share one height. */
++.list > li {
++  display: grid;
++}
++
++/* Two columns on wide screens; the page widens so each column stays readable. */
++@media (min-width: 960px) {
++  .page {
++    max-width: 1040px;
++  }
++
++  .list {
++    grid-template-columns: repeat(2, minmax(0, 1fr));
++  }
++}

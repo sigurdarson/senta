@@ -1,0 +1,24 @@
+diff --git a/fixtures/next-app/app/globals.css b/fixtures/next-app/app/globals.css
+index 3e766f3..b265236 100644
+--- a/fixtures/next-app/app/globals.css
++++ b/fixtures/next-app/app/globals.css
+@@ -1,11 +1,13 @@
+ /* Design tokens. Components use these instead of raw values. */
+ :root {
+-  --color-background: #fafaf9;
+-  --color-surface: #ffffff;
+-  --color-text: #1c1917;
+-  --color-muted: #78716c;
+-  --color-accent: #0f766e;
+-  --color-border: #e7e5e4;
++  color-scheme: dark;
++
++  --color-background: #0c0a09;
++  --color-surface: #1c1917;
++  --color-text: #f5f5f4;
++  --color-muted: #a8a29e;
++  --color-accent: #2dd4bf;
++  --color-border: #292524;
+ 
+   --space-2: 8px;
+   --space-3: 12px;

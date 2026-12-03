@@ -1,0 +1,47 @@
+diff --git a/fixtures/vite-react/src/components/Toggle.css b/fixtures/vite-react/src/components/Toggle.css
+index 1ad7aaa..ad15b1a 100644
+--- a/fixtures/vite-react/src/components/Toggle.css
++++ b/fixtures/vite-react/src/components/Toggle.css
+@@ -14,7 +14,7 @@
+   position: relative;
+   width: 36px;
+   height: 20px;
+-  border-radius: 10px;
++  border-radius: var(--radius-pill);
+   background: var(--color-border);
+   transition: background var(--motion-duration) var(--motion-easing);
+ }
+diff --git a/fixtures/vite-react/src/tokens.css b/fixtures/vite-react/src/tokens.css
+index f26337b..629a9d0 100644
+--- a/fixtures/vite-react/src/tokens.css
++++ b/fixtures/vite-react/src/tokens.css
+@@ -1,11 +1,11 @@
+ /* Design tokens. Components use these instead of raw values. */
+ :root {
+-  --color-background: #f8fafc;
+-  --color-surface: #ffffff;
+-  --color-text: #0f172a;
+-  --color-muted: #64748b;
+-  --color-accent: #4f46e5;
+-  --color-border: #e2e8f0;
++  --color-background: #fdf6ec;
++  --color-surface: #fffbf5;
++  --color-text: #3b2414;
++  --color-muted: #8a6a52;
++  --color-accent: #ea580c;
++  --color-border: #f1dcc3;
+ 
+   --space-1: 4px;
+   --space-2: 8px;
+@@ -13,8 +13,9 @@
+   --space-4: 16px;
+   --space-6: 24px;
+ 
+-  --radius-small: 6px;
+-  --radius-large: 12px;
++  --radius-small: 10px;
++  --radius-large: 20px;
++  --radius-pill: 999px;
+ 
+   --font-body: system-ui, sans-serif;
+   --font-size-small: 13px;

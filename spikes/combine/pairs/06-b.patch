@@ -1,0 +1,50 @@
+diff --git a/fixtures/vite-react/src/components/Header.css b/fixtures/vite-react/src/components/Header.css
+index 18f715d..c10b122 100644
+--- a/fixtures/vite-react/src/components/Header.css
++++ b/fixtures/vite-react/src/components/Header.css
+@@ -9,7 +9,10 @@
+ 
+ .header-title {
+   margin: 0;
+-  font-size: var(--font-size-title);
++  font-size: var(--font-size-page-title);
++  font-weight: var(--font-weight-bold);
++  letter-spacing: var(--letter-spacing-title);
++  line-height: 1.1;
+ }
+ 
+ .header-meta {
+diff --git a/fixtures/vite-react/src/components/StatCard.css b/fixtures/vite-react/src/components/StatCard.css
+index 59bd08f..862f2cb 100644
+--- a/fixtures/vite-react/src/components/StatCard.css
++++ b/fixtures/vite-react/src/components/StatCard.css
+@@ -10,7 +10,10 @@
+ 
+ .stat-card-label {
+   color: var(--color-muted);
+-  font-size: var(--font-size-small);
++  font-size: var(--font-size-label);
++  font-weight: var(--font-weight-label);
++  letter-spacing: var(--letter-spacing-label);
++  text-transform: uppercase;
+ }
+ 
+ .stat-card-value {
+diff --git a/fixtures/vite-react/src/tokens.css b/fixtures/vite-react/src/tokens.css
+index f26337b..4f69dc8 100644
+--- a/fixtures/vite-react/src/tokens.css
++++ b/fixtures/vite-react/src/tokens.css
+@@ -20,6 +20,13 @@
+   --font-size-small: 13px;
+   --font-size-body: 15px;
+   --font-size-title: 22px;
++  --font-size-page-title: 32px;
++  --font-size-label: 11px;
++
++  --font-weight-bold: 800;
++  --font-weight-label: 600;
++  --letter-spacing-title: -0.02em;
++  --letter-spacing-label: 0.08em;
+ 
+   --motion-duration: 180ms;
+   --motion-easing: cubic-bezier(0.2, 0, 0, 1);

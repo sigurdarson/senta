@@ -1,0 +1,24 @@
+diff --git a/fixtures/vite-react/src/tokens.css b/fixtures/vite-react/src/tokens.css
+index f26337b..4b94133 100644
+--- a/fixtures/vite-react/src/tokens.css
++++ b/fixtures/vite-react/src/tokens.css
+@@ -1,11 +1,13 @@
+ /* Design tokens. Components use these instead of raw values. */
+ :root {
+-  --color-background: #f8fafc;
+-  --color-surface: #ffffff;
+-  --color-text: #0f172a;
+-  --color-muted: #64748b;
+-  --color-accent: #4f46e5;
+-  --color-border: #e2e8f0;
++  color-scheme: dark;
++
++  --color-background: #0f172a;
++  --color-surface: #1e293b;
++  --color-text: #f1f5f9;
++  --color-muted: #94a3b8;
++  --color-accent: #818cf8;
++  --color-border: #475569;
+ 
+   --space-1: 4px;
+   --space-2: 8px;

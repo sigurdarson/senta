@@ -1,0 +1,12 @@
+{
+  "01": "Took all six colour tokens and the larger corner radii; B's sidebar picks them up through the tokens. Left the hard-coded up/down colours, which may look cool against the warm palette. (A's agent noted the toggle was already fully round.)",
+  "02": "Applied A's list structure as written. Changed the up/down arrow colours to lighter ones so they show on B's dark background: beyond the pick, arguably necessary.",
+  "03": "Took all four wording changes and put A's title into B's restructured header, above 'Last updated'. The API label and tab title stay unchanged, as in A.",
+  "04": "Took A's layout exactly as A built it: a narrow left column of cards and a toolbar at the top right. With B's fourth card the column is taller than the content area.",
+  "05": "Wired A's filter into B's two-button pill ('All' turns it off). Renamed B's 'Archived' option to 'Up only', wording that is in neither variation, because 'Archived' would mislabel the filter.",
+  "06": "Applied all of B's typography. Kept A's vertical centring in the header, so the larger title is centred against the search box rather than aligned on its baseline.",
+  "07": "Merged A's border classes with B's badge row by hand. The latest card now has both the badge and a coloured border, which may compete for attention.",
+  "08": "Took all wording, including the site name in .env.example. The browser tab title still says 'Release notes', because A did not change it.",
+  "09": "Took A's confirmation behaviour and dropped A's extra margin. A's empty message element leaves a 12 px gap, nudging the button in from the right edge.",
+  "10": "Took the Details section and its data. No conflicts; it uses tokens, so it fits B's dark theme without edits. The divider is faint on the dark card."
+}

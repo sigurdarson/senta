@@ -1,0 +1,108 @@
+diff --git a/fixtures/vite-react/src/components/Toggle.css b/fixtures/vite-react/src/components/Toggle.css
+index 1ad7aaa..fabd0a4 100644
+--- a/fixtures/vite-react/src/components/Toggle.css
++++ b/fixtures/vite-react/src/components/Toggle.css
+@@ -1,39 +1,32 @@
+ .toggle {
+   display: inline-flex;
+   align-items: center;
+-  gap: var(--space-2);
+-  padding: 0;
++  gap: var(--space-1);
++  padding: var(--space-1);
++  border: 1px solid var(--color-border);
++  border-radius: 999px;
++  background: var(--color-background);
++}
++
++.toggle-option {
++  padding: var(--space-1) var(--space-4);
+   border: none;
++  border-radius: 999px;
+   background: none;
+-  color: inherit;
++  color: var(--color-muted);
+   font: inherit;
++  font-size: var(--font-size-small);
+   cursor: pointer;
++  transition:
++    background var(--motion-duration) var(--motion-easing),
++    color var(--motion-duration) var(--motion-easing);
+ }
+ 
+-.toggle-track {
+-  position: relative;
+-  width: 36px;
+-  height: 20px;
+-  border-radius: 10px;
+-  background: var(--color-border);
+-  transition: background var(--motion-duration) var(--motion-easing);
+-}
+-
+-.toggle-thumb {
+-  position: absolute;
+-  top: 2px;
+-  left: 2px;
+-  width: 16px;
+-  height: 16px;
+-  border-radius: 50%;
+-  background: var(--color-surface);
+-  transition: transform var(--motion-duration) var(--motion-easing);
++.toggle-option:hover {
++  color: var(--color-text);
+ }
+ 
+-.toggle[aria-pressed="true"] .toggle-track {
++.toggle-option[aria-pressed="true"] {
+   background: var(--color-accent);
+-}
+-
+-.toggle[aria-pressed="true"] .toggle-thumb {
+-  transform: translateX(16px);
++  color: var(--color-surface);
+ }
+diff --git a/fixtures/vite-react/src/components/Toggle.tsx b/fixtures/vite-react/src/components/Toggle.tsx
+index a8eea7f..d4cdfe8 100644
+--- a/fixtures/vite-react/src/components/Toggle.tsx
++++ b/fixtures/vite-react/src/components/Toggle.tsx
+@@ -4,18 +4,27 @@ import "./Toggle.css";
+ export function Toggle({ label }: { label: string }) {
+   const [on, setOn] = useState(false);
+   return (
+-    <button
+-      type="button"
+-      className="toggle"
+-      aria-pressed={on}
+-      onClick={() => {
+-        setOn(!on);
+-      }}
+-    >
+-      <span className="toggle-track">
+-        <span className="toggle-thumb" />
+-      </span>
+-      {label}
+-    </button>
++    <div className="toggle" role="group" aria-label={label}>
++      <button
++        type="button"
++        className="toggle-option"
++        aria-pressed={!on}
++        onClick={() => {
++          setOn(false);
++        }}
++      >
++        All
++      </button>
++      <button
++        type="button"
++        className="toggle-option"
++        aria-pressed={on}
++        onClick={() => {
++          setOn(true);
++        }}
++      >
++        Archived
++      </button>
++    </div>
+   );
+ }

@@ -1,0 +1,65 @@
+diff --git a/fixtures/next-app/app/components/ReleaseCard.module.css b/fixtures/next-app/app/components/ReleaseCard.module.css
+index 86e3a83..a4022b3 100644
+--- a/fixtures/next-app/app/components/ReleaseCard.module.css
++++ b/fixtures/next-app/app/components/ReleaseCard.module.css
+@@ -14,3 +14,18 @@
+   margin: var(--space-2) 0;
+   font-size: var(--font-size-body);
+ }
++
++.header {
++  display: flex;
++  align-items: center;
++  gap: var(--space-2);
++}
++
++.badge {
++  padding: 0 var(--space-2);
++  border-radius: var(--radius);
++  background: var(--color-accent);
++  color: var(--color-surface);
++  font-size: var(--font-size-small);
++  font-weight: 600;
++}
+diff --git a/fixtures/next-app/app/components/ReleaseCard.tsx b/fixtures/next-app/app/components/ReleaseCard.tsx
+index 442cacc..d6c46e5 100644
+--- a/fixtures/next-app/app/components/ReleaseCard.tsx
++++ b/fixtures/next-app/app/components/ReleaseCard.tsx
+@@ -1,10 +1,19 @@
+ import type { Release } from "../releases";
+ import styles from "./ReleaseCard.module.css";
+ 
+-export function ReleaseCard({ release }: { release: Release }) {
++export function ReleaseCard({
++  release,
++  latest = false,
++}: {
++  release: Release;
++  latest?: boolean;
++}) {
+   return (
+     <article className={styles.card}>
+-      <span className={styles.meta}>{release.date}</span>
++      <div className={styles.header}>
++        <span className={styles.meta}>{release.date}</span>
++        {latest ? <span className={styles.badge}>Latest</span> : null}
++      </div>
+       <h2 className={styles.version}>{release.version}</h2>
+       <p>{release.summary}</p>
+     </article>
+diff --git a/fixtures/next-app/app/page.tsx b/fixtures/next-app/app/page.tsx
+index 8406bcd..04615ac 100644
+--- a/fixtures/next-app/app/page.tsx
++++ b/fixtures/next-app/app/page.tsx
+@@ -12,9 +12,9 @@ export default async function Home() {
+       </h1>
+       <SubscribeButton />
+       <ul className={styles.list}>
+-        {releases.map((release) => (
++        {releases.map((release, index) => (
+           <li key={release.version}>
+-            <ReleaseCard release={release} />
++            <ReleaseCard release={release} latest={index === 0} />
+           </li>
+         ))}
+       </ul>

@@ -1,0 +1,121 @@
+diff --git a/fixtures/next-app/app/components/ReleaseCard.module.css b/fixtures/next-app/app/components/ReleaseCard.module.css
+index 86e3a83..009fa45 100644
+--- a/fixtures/next-app/app/components/ReleaseCard.module.css
++++ b/fixtures/next-app/app/components/ReleaseCard.module.css
+@@ -14,3 +14,53 @@
+   margin: var(--space-2) 0;
+   font-size: var(--font-size-body);
+ }
++
++.details {
++  border-top: 1px solid var(--color-border);
++  padding-top: var(--space-3);
++}
++
++.summary {
++  display: inline-flex;
++  align-items: center;
++  gap: var(--space-2);
++  color: var(--color-accent);
++  font-size: var(--font-size-small);
++  font-weight: 600;
++  cursor: pointer;
++  list-style: none;
++}
++
++.summary::-webkit-details-marker {
++  display: none;
++}
++
++.summary::before {
++  content: "";
++  width: 0;
++  height: 0;
++  border-top: 4px solid transparent;
++  border-bottom: 4px solid transparent;
++  border-left: 6px solid currentColor;
++  transition: transform var(--motion-duration) ease;
++}
++
++.details[open] > .summary::before {
++  transform: rotate(90deg);
++}
++
++.summary:focus-visible {
++  outline: 2px solid var(--color-accent);
++  outline-offset: 2px;
++  border-radius: 2px;
++}
++
++.changes {
++  margin: var(--space-2) 0 0;
++  padding-left: var(--space-4);
++  color: var(--color-muted);
++  font-size: var(--font-size-small);
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-2);
++}
+diff --git a/fixtures/next-app/app/components/ReleaseCard.tsx b/fixtures/next-app/app/components/ReleaseCard.tsx
+index 442cacc..a331d26 100644
+--- a/fixtures/next-app/app/components/ReleaseCard.tsx
++++ b/fixtures/next-app/app/components/ReleaseCard.tsx
+@@ -7,6 +7,14 @@ export function ReleaseCard({ release }: { release: Release }) {
+       <span className={styles.meta}>{release.date}</span>
+       <h2 className={styles.version}>{release.version}</h2>
+       <p>{release.summary}</p>
++      <details className={styles.details}>
++        <summary className={styles.summary}>Details</summary>
++        <ul className={styles.changes}>
++          {release.changes.map((change) => (
++            <li key={change}>{change}</li>
++          ))}
++        </ul>
++      </details>
+     </article>
+   );
+ }
+diff --git a/fixtures/next-app/app/releases.ts b/fixtures/next-app/app/releases.ts
+index 1fd03c9..12cd012 100644
+--- a/fixtures/next-app/app/releases.ts
++++ b/fixtures/next-app/app/releases.ts
+@@ -4,6 +4,7 @@ export interface Release {
+   version: string;
+   date: string;
+   summary: string;
++  changes: string[];
+ }
+ 
+ export async function getReleases(): Promise<Release[]> {
+@@ -15,16 +16,31 @@ export async function getReleases(): Promise<Release[]> {
+       version: "2.4.0",
+       date: "2026-11-28",
+       summary: "Faster search and a new filter bar.",
++      changes: [
++        "Search results load up to twice as fast.",
++        "New filter bar for status, owner, and date.",
++        "Filters are kept in the page address.",
++      ],
+     },
+     {
+       version: "2.3.1",
+       date: "2026-11-14",
+       summary: "Fixes for keyboard navigation.",
++      changes: [
++        "Tab order now follows the visual layout.",
++        "Escape closes open menus.",
++        "Focus is visible on every control.",
++      ],
+     },
+     {
+       version: "2.3.0",
+       date: "2026-11-02",
+       summary: "Dark mode and saved views.",
++      changes: [
++        "Dark mode follows the system setting.",
++        "Save any filtered list as a view.",
++        "Share saved views with your team.",
++      ],
+     },
+   ];
+ }

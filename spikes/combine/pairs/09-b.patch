@@ -1,0 +1,54 @@
+diff --git a/fixtures/next-app/app/components/SubscribeButton.module.css b/fixtures/next-app/app/components/SubscribeButton.module.css
+index f703d9d..581f15d 100644
+--- a/fixtures/next-app/app/components/SubscribeButton.module.css
++++ b/fixtures/next-app/app/components/SubscribeButton.module.css
+@@ -1,5 +1,4 @@
+ .button {
+-  margin-bottom: var(--space-4);
+   padding: var(--space-2) var(--space-4);
+   border: 1px solid var(--color-accent);
+   border-radius: var(--radius);
+diff --git a/fixtures/next-app/app/page.module.css b/fixtures/next-app/app/page.module.css
+index d842057..0cef788 100644
+--- a/fixtures/next-app/app/page.module.css
++++ b/fixtures/next-app/app/page.module.css
+@@ -4,8 +4,17 @@
+   padding: var(--space-8) var(--space-4);
+ }
+ 
++.header {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  justify-content: space-between;
++  gap: var(--space-3);
++  margin-bottom: var(--space-4);
++}
++
+ .heading {
+-  margin: 0 0 var(--space-4);
++  margin: 0;
+   font-size: var(--font-size-heading);
+ }
+ 
+diff --git a/fixtures/next-app/app/page.tsx b/fixtures/next-app/app/page.tsx
+index 8406bcd..5b08515 100644
+--- a/fixtures/next-app/app/page.tsx
++++ b/fixtures/next-app/app/page.tsx
+@@ -7,10 +7,12 @@ export default async function Home() {
+   const releases = await getReleases();
+   return (
+     <main className={styles.page}>
+-      <h1 className={styles.heading}>
+-        {process.env.NEXT_PUBLIC_SITE_NAME ?? "Release notes"}
+-      </h1>
+-      <SubscribeButton />
++      <header className={styles.header}>
++        <h1 className={styles.heading}>
++          {process.env.NEXT_PUBLIC_SITE_NAME ?? "Release notes"}
++        </h1>
++        <SubscribeButton />
++      </header>
+       <ul className={styles.list}>
+         {releases.map((release) => (
+           <li key={release.version}>
