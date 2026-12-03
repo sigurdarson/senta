@@ -14,6 +14,10 @@ AGENTS.md makes budgets tests: startup time, memory use, time to open a workspac
 - **Limits were set from measurements,** taken from two CI runs on each platform, with about twice the slowest result as headroom. The tighter memory headroom reflects how steady memory was. The limits live next to what they govern, in the desktop app and in the CI workflow, and this record does not repeat them.
 - **Raising any limit needs approval,** with the measurement that justifies it.
 
+## The GPU process on Linux CI
+
+Linux CI machines have no graphics card. Chromium usually renders there without a separate GPU process, but in 2 of 42 measured launches it started a software-rendering GPU process of about 140 MB. That pushed memory over budget although the code had not changed. The smoke test on Linux CI therefore runs with the GPU process turned off, matching what nearly every launch already did. GPU memory is still measured on macOS and Windows, which have real graphics hardware.
+
 ## Not covered yet
 
 - The daemon's own memory. It is small today, and measuring another process's memory needs a cross-platform method, which will be added when the daemon does real work.
