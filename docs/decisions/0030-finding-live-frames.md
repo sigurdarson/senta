@@ -25,6 +25,7 @@ Each figure is the share of frames under 20 milliseconds on the worst page, then
   - On Linux: 99.4%, 811 MB.
   - On Windows: 99.8%, 449 MB.
 - **Native views:**
+  - On a developer Mac, run in the foreground: 100%, every page at 120 frames a second, but 2,528 MB, about four times the iframes.
   - On the CI Mac: 61%, at 33 to 46 frames a second with stalls up to 1.4 seconds, and 1,715 MB.
   - On Linux: 99.8%, 1,153 MB.
   - On Windows: 100%, 562 MB.
@@ -32,7 +33,7 @@ Each figure is the share of frames under 20 milliseconds on the worst page, then
 ## Findings
 
 - **Iframes moved by one transform are smooth.** They passed the bar on every platform, with no dropped frames on real Mac hardware, and they used the least memory everywhere.
-- **Native views are the wrong tool for a canvas.** They failed the bar on macOS and used about three times the memory there. They cannot be scaled visually either: zooming one changes its page's layout instead of shrinking it.
+- **Native views are the wrong tool for a canvas, though not because of smoothness.** On real Mac hardware they were as smooth as iframes, and they only failed the bar on the CI Mac. But they used about four times the memory of iframes on the developer Mac, and three times on the CI Mac. They also cannot be scaled visually: zooming one changes its page's layout instead of shrinking it, which a canvas needs.
 - **Chromium slows or pauses frames that are off-screen,** including their timers. A frame partly outside the window drew 10 to 65 frames a second instead of the full rate. This is useful for the frame lifecycle (0008), because off-screen frames cost little without any work from us. Anything that talks to a frame must not wait on it, because a paused frame may never answer.
 - **Every live frame needs its own isolated copy of the project.** Three development servers sharing one folder fought over Vite's dependency cache, and one never started.
 - **A fresh copy's first page load takes 15 to 25 seconds,** while the development server prepares its dependencies. This adds to finding 0029's case for preparing copies ahead of time.
@@ -41,7 +42,7 @@ Each figure is the share of frames under 20 milliseconds on the worst page, then
 
 ## Decision
 
-Go. Frames are iframes moved by CSS transforms in the interface layer, as decision 0012 says. Native views are not used for the canvas. Phase 5 builds the frame lifecycle on top of Chromium's own throttling of off-screen frames, and gives each live frame its own isolated copy and a measured memory budget.
+Go. Frames are iframes moved by CSS transforms in the interface layer, as decision 0012 says. Native views are not used for the canvas, because of their memory cost and because they cannot be scaled visually. Phase 5 builds the frame lifecycle on top of Chromium's own throttling of off-screen frames, and gives each live frame its own isolated copy and a measured memory budget.
 
 ## Not tested
 
