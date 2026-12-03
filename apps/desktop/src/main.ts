@@ -73,9 +73,18 @@ let stopping = false;
 
 function startDaemon(): { process: Daemon; ready: Promise<DaemonReady> } {
   // The daemon exits when its standard input closes, so it cannot outlive this process.
-  const child = spawn(daemonPath, ["--reports-dir", reporter.dir], {
-    stdio: ["pipe", "pipe", "inherit"],
-  });
+  // A smoke test's daemon keeps its data in the smoke test's temporary folder, never the real one.
+  const dataArgs =
+    smokeTestData === undefined
+      ? []
+      : ["--data-dir", join(smokeTestData, "daemon")];
+  const child = spawn(
+    daemonPath,
+    ["--reports-dir", reporter.dir, ...dataArgs],
+    {
+      stdio: ["pipe", "pipe", "inherit"],
+    },
+  );
   child.once("exit", (code, signal) => {
     if (stopping) {
       return;

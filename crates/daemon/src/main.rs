@@ -20,6 +20,7 @@ use protocol::{DaemonMessage, DaemonReady, Token};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
+use variations::{Copies, Store};
 
 /// How long a new connection has to send its hello before it is closed.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -35,25 +36,51 @@ async fn main() -> ExitCode {
     }
 }
 
-/// Reads the command line. The only option is `--reports-dir <folder>`, where panic reports go.
-fn reports_dir(mut args: impl Iterator<Item = OsString>) -> Result<Option<PathBuf>, String> {
-    let mut dir = None;
+/// The command line. `--reports-dir <folder>` is where panic reports go. `--data-dir <folder>` is where
+/// the daemon keeps its state and copies, defaulting to the platform's app-data folder.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Options {
+    reports_dir: Option<PathBuf>,
+    data_dir: Option<PathBuf>,
+}
+
+fn options(mut args: impl Iterator<Item = OsString>) -> Result<Options, String> {
+    let mut options = Options::default();
     while let Some(arg) = args.next() {
-        if arg == "--reports-dir" {
-            let value = args.next().ok_or("--reports-dir needs a folder")?;
-            dir = Some(PathBuf::from(value));
+        let slot = if arg == "--reports-dir" {
+            &mut options.reports_dir
+        } else if arg == "--data-dir" {
+            &mut options.data_dir
         } else {
             return Err(format!("unknown argument {}", arg.to_string_lossy()));
-        }
+        };
+        let value = args
+            .next()
+            .ok_or_else(|| format!("{} needs a folder", arg.to_string_lossy()))?;
+        *slot = Some(PathBuf::from(value));
     }
-    Ok(dir)
+    Ok(options)
 }
 
 async fn run() -> Result<(), String> {
-    let reports_dir = reports_dir(std::env::args_os().skip(1))?;
+    let options = options(std::env::args_os().skip(1))?;
     let token = token::generate().map_err(|e| format!("could not create a token: {e}"))?;
-    if let Some(dir) = reports_dir {
+    if let Some(dir) = options.reports_dir {
         reports::install(dir, vec![token.0.clone()]);
+    }
+    let data_dir = options
+        .data_dir
+        .or_else(platform::default_data_dir)
+        .ok_or("no folder for the daemon's data: pass --data-dir")?;
+    std::fs::create_dir_all(&data_dir)
+        .map_err(|e| format!("could not create {}: {e}", data_dir.display()))?;
+    let store = Store::open(&data_dir.join("state.sqlite")).map_err(|e| e.to_string())?;
+    // Before serving anyone, finish or undo whatever a previous run left half done.
+    let recovery = Copies::new(&store, data_dir.join("copies"))
+        .recover()
+        .map_err(|e| format!("could not recover copies: {e}"))?;
+    if !recovery.is_empty() {
+        eprintln!("daemon: recovered after an earlier run: {recovery:?}");
     }
     let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
         .await
@@ -142,17 +169,21 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_reports_folder() {
-        assert_eq!(reports_dir(args(&[])).unwrap(), None);
+    fn reads_the_folders() {
+        assert_eq!(options(args(&[])).unwrap(), Options::default());
         assert_eq!(
-            reports_dir(args(&["--reports-dir", "some/folder"])).unwrap(),
-            Some(PathBuf::from("some/folder"))
+            options(args(&["--reports-dir", "reports", "--data-dir", "data"])).unwrap(),
+            Options {
+                reports_dir: Some(PathBuf::from("reports")),
+                data_dir: Some(PathBuf::from("data")),
+            }
         );
     }
 
     #[test]
     fn refuses_unknown_or_incomplete_arguments() {
-        assert!(reports_dir(args(&["--reports-dir"])).is_err());
-        assert!(reports_dir(args(&["--verbose"])).is_err());
+        assert!(options(args(&["--reports-dir"])).is_err());
+        assert!(options(args(&["--data-dir"])).is_err());
+        assert!(options(args(&["--verbose"])).is_err());
     }
 }
