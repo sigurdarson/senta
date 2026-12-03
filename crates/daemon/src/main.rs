@@ -20,7 +20,7 @@ use protocol::{DaemonMessage, DaemonReady, Token};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
-use variations::{Copies, Store};
+use variations::{Copies, Processes, Store};
 
 /// How long a new connection has to send its hello before it is closed.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -75,7 +75,14 @@ async fn run() -> Result<(), String> {
     std::fs::create_dir_all(&data_dir)
         .map_err(|e| format!("could not create {}: {e}", data_dir.display()))?;
     let store = Store::open(&data_dir.join("state.sqlite")).map_err(|e| e.to_string())?;
-    // Before serving anyone, finish or undo whatever a previous run left half done.
+    // Before serving anyone, finish or undo whatever a previous run left half done. Processes go
+    // first, so nothing is still running in a copy when the copy is removed.
+    let stopped = Processes::new(&store)
+        .recover()
+        .map_err(|e| format!("could not recover processes: {e}"))?;
+    if stopped > 0 {
+        eprintln!("daemon: stopped {stopped} process tree(s) left by an earlier run");
+    }
     let recovery = Copies::new(&store, data_dir.join("copies"))
         .recover()
         .map_err(|e| format!("could not recover copies: {e}"))?;
