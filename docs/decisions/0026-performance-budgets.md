@@ -16,7 +16,9 @@ AGENTS.md makes budgets tests: startup time, memory use, time to open a workspac
 
 ## The GPU process on Linux CI
 
-Linux CI machines have no graphics card. Chromium usually renders there without a separate GPU process, but in 2 of 42 measured launches it started a software-rendering GPU process of about 140 MB. That pushed memory over budget although the code had not changed. The smoke test on Linux CI therefore runs with the GPU process turned off, matching what nearly every launch already did. GPU memory is still measured on macOS and Windows, which have real graphics hardware.
+Linux CI machines have no graphics card. Chromium usually rendered there without a separate GPU process. In 2 of 42 measured launches, though, it started a software-rendering GPU process of about 140 MB, which pushed memory over budget although the code had not changed.
+
+The smoke test on Linux CI therefore runs with the GPU disabled. Chromium then starts a lighter GPU process of about 70 MB on every launch, so memory is the same from launch to launch, at about 450 MB. That is higher than the roughly 380 MB of launches without a GPU process, but it is predictable. Real GPU memory is still measured on macOS and Windows, which have graphics hardware.
 
 ## Not covered yet
 

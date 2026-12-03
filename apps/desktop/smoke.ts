@@ -14,8 +14,9 @@ import { median, overBudget, type Measurement } from "./src/budgets.ts";
 import { forThisPlatform, platformName } from "./src/platform.ts";
 
 const LAUNCHES = 3;
-// CI sets this on Linux, whose machines have no graphics card. There, Chromium occasionally starts a
-// software-rendering GPU process, which made memory vary between launches (decision 0026).
+// CI sets this on Linux, whose machines have no graphics card. Without it, Chromium usually ran with no
+// GPU process but occasionally started a heavy software-rendering one, so memory varied between
+// launches. With the GPU disabled it starts a lighter GPU process on every launch (decision 0026).
 const DISABLE_GPU = process.env["SENTA_SMOKE_DISABLE_GPU"] === "1";
 const RESULT_PREFIX = "smoke result: ";
 const electronCli = createRequire(import.meta.url).resolve("electron/cli.js");
