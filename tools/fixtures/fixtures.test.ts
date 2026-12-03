@@ -42,13 +42,15 @@ await test("pnpm runs directly when it is an executable and through Node when it
   });
 });
 
-await test("formatting skips what fixtures generate when they build or run", async () => {
+await test("formatting skips generated files and local-only folders", async () => {
   const { getFileInfo } = await import("prettier");
   const root = join(import.meta.dirname, "..", "..");
   for (const generated of [
     "fixtures/next-app/.next/build-manifest.json",
     "fixtures/vite-react/dist/index.html",
     "fixtures/vite-react/node_modules/react/package.json",
+    // Conductor's per-workspace scratch folder. Git ignores it locally, which Prettier does not read.
+    ".context/notes/review.html",
   ]) {
     const info = await getFileInfo(join(root, generated), {
       ignorePath: [join(root, ".gitignore"), join(root, ".prettierignore")],
