@@ -72,7 +72,7 @@ These are settled unless a decision record says otherwise.
 
 Each phase ends with exit criteria. Do not start a phase until the previous one meets them.
 
-**Current phase: Phase 1, validation spikes.** Phase 0 met its exit criteria on 2026-12-02.
+**Current phase: Phase 2, environments and variations.** Phase 0 met its exit criteria on 2026-12-02, and Phase 1 on 2026-12-03.
 
 ### Phase 0: Foundation
 
@@ -94,6 +94,8 @@ Each phase ends with exit criteria. Do not start a phase until the previous one 
 **Exit:** the empty application builds, launches, and talks to the daemon on all three platforms. A change that breaks any rule is rejected automatically.
 
 ### Phase 1: Validation spikes
+
+**Status:** complete, 2026-12-03. Every spike has a finding with a verdict: decision records 0029 (go, with changes), 0030 (go with iframes), 0031 (go, and lead with what the closest tool lacks), and 0032 (go, with the judgement calls made visible).
 
 **Goal:** retire the biggest unknowns cheaply. Spike code is thrown away. Findings become decision records.
 

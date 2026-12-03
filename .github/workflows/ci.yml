@@ -53,7 +53,8 @@ jobs:
         timeout-minutes: ${{ matrix.os == 'windows-2025' && 5 || matrix.os == 'macos-26' && 4 || 3 }}
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
-            xvfb-run --auto-servernum pnpm check
+            # No graphics card: disable the GPU so Chromium's process set is the same on every launch (decision 0026).
+            SENTA_SMOKE_DISABLE_GPU=1 xvfb-run --auto-servernum pnpm check
           else
             pnpm check
           fi
