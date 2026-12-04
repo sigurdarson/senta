@@ -1,0 +1,225 @@
+//! A fake agent for tests (decision 0042). It speaks the Agent Client Protocol over standard input
+//! and output, and does what each prompt says, deterministically:
+//!
+//! - `say <text>` streams the text back as two message chunks.
+//! - `write <path> <text>` asks permission to edit the path, and writes the text there if allowed.
+//! - `wait` does nothing until the turn is cancelled.
+//!
+//! Anything else ends the turn with a refusal. It is never shipped to anyone.
+
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+
+use agents::ProtocolVersion;
+use agents::acp::{
+    AgentResponse, ClientNotification, ClientRequest, ContentBlock, ContentChunk,
+    InitializeResponse, NewSessionResponse, PermissionOption, PermissionOptionKind, PromptRequest,
+    PromptResponse, RequestId, RequestPermissionOutcome, RequestPermissionRequest,
+    RequestPermissionResponse, SessionId, SessionNotification, SessionUpdate, StopReason,
+    TextContent, ToolCall, ToolCallLocation, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
+    ToolKind,
+};
+use serde_json::{Map, Value, json};
+
+fn main() {
+    let mut agent = Agent {
+        lines: std::io::stdin().lock().lines(),
+        cwd: PathBuf::new(),
+        sessions: 0,
+        waiting: None,
+        next_id: 0,
+    };
+    agent.run();
+}
+
+struct Agent<L> {
+    lines: L,
+    cwd: PathBuf,
+    sessions: u32,
+    /// A `wait` turn not yet answered: its request id.
+    waiting: Option<RequestId>,
+    next_id: i64,
+}
+
+impl<L: Iterator<Item = std::io::Result<String>>> Agent<L> {
+    fn run(&mut self) {
+        while let Some(mut message) = self.next_message() {
+            let params = message.remove("params").unwrap_or(Value::Null);
+            let id = message.remove("id");
+            let Some(method) = message.get("method").and_then(Value::as_str) else {
+                continue;
+            };
+            match id.map(serde_json::from_value::<RequestId>) {
+                Some(Ok(id)) => match ClientRequest::from_method_and_params(method, &params) {
+                    Ok(request) => self.handle(id, request),
+                    Err(_) => send(&json!({
+                        "jsonrpc": "2.0", "id": id,
+                        "error": { "code": -32601, "message": "unknown method" },
+                    })),
+                },
+                Some(Err(_)) => {}
+                None => {
+                    if let Ok(ClientNotification::CancelNotification(_)) =
+                        ClientNotification::from_method_and_params(method, &params)
+                        && let Some(id) = self.waiting.take()
+                    {
+                        reply(
+                            &id,
+                            &AgentResponse::PromptResponse(PromptResponse::new(
+                                StopReason::Cancelled,
+                            )),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn next_message(&mut self) -> Option<Map<String, Value>> {
+        loop {
+            let line = self.lines.next()?.ok()?;
+            if let Ok(Value::Object(message)) = serde_json::from_str(&line) {
+                return Some(message);
+            }
+        }
+    }
+
+    fn handle(&mut self, id: RequestId, request: ClientRequest) {
+        match request {
+            ClientRequest::InitializeRequest(_) => reply(
+                &id,
+                &AgentResponse::InitializeResponse(InitializeResponse::new(ProtocolVersion::V1)),
+            ),
+            ClientRequest::NewSessionRequest(new) => {
+                self.cwd = new.cwd;
+                self.sessions += 1;
+                let session = format!("fake-session-{}", self.sessions);
+                reply(
+                    &id,
+                    &AgentResponse::NewSessionResponse(NewSessionResponse::new(session)),
+                );
+            }
+            ClientRequest::PromptRequest(prompt) => self.prompt(id, &prompt),
+            _ => send(&json!({
+                "jsonrpc": "2.0", "id": id,
+                "error": { "code": -32601, "message": "not supported by the fake agent" },
+            })),
+        }
+    }
+
+    fn prompt(&mut self, id: RequestId, prompt: &PromptRequest) {
+        let text = prompt
+            .prompt
+            .iter()
+            .find_map(|block| match block {
+                ContentBlock::Text(text) => Some(text.text.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let session = &prompt.session_id;
+        let (command, rest) = text.split_once(' ').unwrap_or((text.as_str(), ""));
+        let stop = match command {
+            "say" => {
+                let middle = rest.len() / 2;
+                let middle = (middle..=rest.len())
+                    .find(|i| rest.is_char_boundary(*i))
+                    .unwrap_or(0);
+                for part in [&rest[..middle], &rest[middle..]] {
+                    update(
+                        session,
+                        SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
+                            TextContent::new(part),
+                        ))),
+                    );
+                }
+                StopReason::EndTurn
+            }
+            "write" => {
+                let (path, contents) = rest.split_once(' ').unwrap_or((rest, ""));
+                self.write(session, Path::new(path), contents);
+                StopReason::EndTurn
+            }
+            "wait" => {
+                self.waiting = Some(id);
+                return;
+            }
+            _ => StopReason::Refusal,
+        };
+        reply(
+            &id,
+            &AgentResponse::PromptResponse(PromptResponse::new(stop)),
+        );
+    }
+
+    fn write(&mut self, session: &SessionId, path: &Path, contents: &str) {
+        let target = self.cwd.join(path);
+        let location = vec![ToolCallLocation::new(&target)];
+        update(
+            session,
+            SessionUpdate::ToolCall(
+                ToolCall::new("write-1", format!("Write {}", path.display()))
+                    .kind(ToolKind::Edit)
+                    .locations(location.clone()),
+            ),
+        );
+        let fields = ToolCallUpdateFields::new()
+            .kind(ToolKind::Edit)
+            .locations(location);
+        let asked = RequestPermissionRequest::new(
+            session.clone(),
+            ToolCallUpdate::new("write-1", fields),
+            vec![
+                PermissionOption::new("allow", "Allow", PermissionOptionKind::AllowOnce),
+                PermissionOption::new("reject", "Reject", PermissionOptionKind::RejectOnce),
+            ],
+        );
+        let allowed = self.ask(&asked).is_some_and(|answer| {
+            matches!(answer.outcome, RequestPermissionOutcome::Selected(selected)
+                if selected.option_id.to_string() == "allow")
+        });
+        let status = if allowed && std::fs::write(&target, contents).is_ok() {
+            ToolCallStatus::Completed
+        } else {
+            ToolCallStatus::Failed
+        };
+        update(
+            session,
+            SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+                "write-1",
+                ToolCallUpdateFields::new().status(status),
+            )),
+        );
+    }
+
+    /// Asks the client for permission and waits for its answer.
+    fn ask(&mut self, asked: &RequestPermissionRequest) -> Option<RequestPermissionResponse> {
+        self.next_id += 1;
+        let id = self.next_id;
+        send(&json!({
+            "jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": asked,
+        }));
+        loop {
+            let mut message = self.next_message()?;
+            if message.get("id").and_then(Value::as_i64) == Some(id)
+                && !message.contains_key("method")
+            {
+                return serde_json::from_value(message.remove("result")?).ok();
+            }
+        }
+    }
+}
+
+fn update(session: &SessionId, update: SessionUpdate) {
+    let notification = SessionNotification::new(session.clone(), update);
+    send(&json!({ "jsonrpc": "2.0", "method": "session/update", "params": notification }));
+}
+
+fn reply(id: &RequestId, response: &AgentResponse) {
+    send(&json!({ "jsonrpc": "2.0", "id": id, "result": response }));
+}
+
+fn send(message: &Value) {
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{message}");
+    let _ = out.flush();
+}

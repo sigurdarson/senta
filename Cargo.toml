@@ -11,6 +11,9 @@ publish = false
 license = "MIT"
 
 [workspace.dependencies]
+# The official Agent Client Protocol message types, without the official library's connection layer
+# (decision 0040). The JSON-RPC link over standard input and output is our own, in crates/agents.
+agent-client-protocol-schema = { version = "=1.22.0", default-features = false }
 futures-util = { version = "=0.3.34", default-features = false, features = ["sink"] }
 getrandom = "=0.4.3"
 process-wrap = { version = "=11.0.0", default-features = false, features = ["std", "process-group", "job-object", "kill-on-drop"] }

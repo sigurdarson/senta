@@ -21,7 +21,7 @@ mod variation;
 pub use address::{LISTEN_HOST, NotReady, free_port, hostname, url, wait_until_ready};
 pub use copies::{Copies, CopyError, Recovery};
 pub use env::{EnvCopy, EnvError, copy_env};
-pub use processes::{ProcessError, Processes, Running, Spec, Stopped};
+pub use processes::{Pipes, ProcessError, Processes, Running, Spec, Stopped};
 pub use recipe::{Framework, PORT_PLACEHOLDER, RECIPE_FILE, Recipe, RecipeError, Service};
 pub use resources::{Machine, ResourceError, estimate, tree_memory};
 pub use store::{CopyRecord, CopyState, ProcessRecord, Store, StoreError};
