@@ -199,6 +199,10 @@ async fn run() -> Result<(), String> {
         holds,
         stop: Notify::new(),
     });
+    let resumable = shared.sessions.load().await?;
+    if resumable > 0 {
+        eprintln!("daemon: {resumable} session(s) from an earlier run can carry on");
+    }
     tokio::select! {
         () = accept_connections(listener, Arc::clone(&shared)) => {}
         () = shared.stop.notified() => eprintln!("daemon: stopping, as a client asked"),

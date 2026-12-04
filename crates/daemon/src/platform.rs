@@ -41,6 +41,19 @@ pub fn create_owner_only(path: &std::path::Path) -> std::io::Result<std::fs::Fil
     options.open(path)
 }
 
+/// Opens a file for appending, creating it readable and writable by the current user only if it does
+/// not exist. See [`create_owner_only`] for Windows.
+pub fn append_owner_only(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
 /// For tests: whether only the owner may read or write the file. Always true on Windows, see above.
 #[cfg(test)]
 pub fn is_owner_only(path: &std::path::Path) -> bool {

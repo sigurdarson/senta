@@ -121,6 +121,8 @@ pub enum DaemonMessage {
     },
     /// A session is gone: discarded, or its agent exited. Sent to every client.
     SessionEnded { session: String, reason: String },
+    /// A session's agent started or stopped. Sent to every client.
+    SessionChanged { session: Session },
     /// A session's copy was snapshotted. Sent to every client.
     Snapshot { session: String, snapshot: Snapshot },
     /// A session's copy was put back as it was at `snapshot`. Sent to every client.
@@ -145,6 +147,9 @@ pub struct Session {
     pub base: String,
     /// Whether a turn or a restore is running.
     pub busy: bool,
+    /// Whether its agent is running. A session whose agent is not running, for example after the
+    /// daemon restarted, starts it again with the next prompt.
+    pub active: bool,
     /// Its snapshots, oldest first. The first is the copy as the session started.
     pub snapshots: Vec<Snapshot>,
 }

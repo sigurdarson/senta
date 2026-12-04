@@ -28,5 +28,5 @@ pub use recipe::{
 };
 pub use resources::{Machine, ResourceError, estimate, tree_memory};
 pub use snapshots::{Snapshot, Snapshots};
-pub use store::{CopyRecord, CopyState, ProcessRecord, Store, StoreError};
+pub use store::{CopyRecord, CopyState, ProcessRecord, SessionRecord, Store, StoreError};
 pub use variation::{LaunchError, Limits, Teardown, Timings, Variation, launch, teardown};
