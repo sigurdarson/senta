@@ -5,6 +5,7 @@
 //! enough in the database to finish or undo the work on the next start. Nothing is left behind.
 
 mod copies;
+mod env;
 mod git;
 mod id;
 mod platform;
@@ -15,6 +16,7 @@ mod store;
 mod testing;
 
 pub use copies::{Copies, CopyError, Recovery};
+pub use env::{EnvCopy, EnvError, copy_env};
 pub use processes::{ProcessError, Processes, Running, Spec, Stopped};
 pub use recipe::{Framework, PORT_PLACEHOLDER, RECIPE_FILE, Recipe, RecipeError, Service};
 pub use store::{CopyRecord, CopyState, ProcessRecord, Store, StoreError};

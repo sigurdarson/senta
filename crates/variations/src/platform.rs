@@ -240,3 +240,33 @@ pub fn shim_target(text: &str) -> Option<String> {
         .collect();
     (!target.is_empty()).then(|| target.join(std::path::MAIN_SEPARATOR_STR))
 }
+
+/// Makes a file readable and writable by its owner only, for files that may hold secrets. On
+/// Windows, files in the user's own app-data folder are already private to that user.
+pub fn restrict_to_owner(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+    }
+    #[cfg(windows)]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
+/// Whether only the owner can read the file. Always true on Windows, for the reason above.
+#[cfg(test)]
+pub fn is_owner_only(path: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o777 == 0o600)
+    }
+    #[cfg(windows)]
+    {
+        let _ = path;
+        true
+    }
+}
