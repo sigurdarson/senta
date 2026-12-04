@@ -178,6 +178,7 @@ dependencies = [
 name = "daemon"
 version = "0.0.0"
 dependencies = [
+ "agents",
  "futures-util",
  "getrandom",
  "protocol",

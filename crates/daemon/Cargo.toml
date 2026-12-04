@@ -7,6 +7,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+agents.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 protocol.workspace = true

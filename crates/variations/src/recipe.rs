@@ -197,6 +197,15 @@ impl Recipe {
     }
 }
 
+/// What to run for `command`, a program and its arguments, in `dir`. The program is found on the
+/// search path without a shell, as for a recipe's commands, unless it is a path.
+///
+/// # Errors
+/// If the command is empty or its program cannot be found.
+pub fn command_spec(command: &[String], dir: PathBuf) -> Result<Spec, RecipeError> {
+    spec(command, dir, None)
+}
+
 fn spec(command: &[String], dir: PathBuf, port: Option<u16>) -> Result<Spec, RecipeError> {
     let (program, args) = command.split_first().ok_or(RecipeError::EmptyCommand)?;
     let fill = |word: &String| match port {
