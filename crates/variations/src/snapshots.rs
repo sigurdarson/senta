@@ -184,6 +184,48 @@ impl Snapshots {
         Ok(made)
     }
 
+    /// Fills a copy whose history was just started with the files of snapshot `target` of another
+    /// copy, and records that as a snapshot labelled `label`. The objects it needs are copied into
+    /// this copy's own repository, so it keeps working after the other copy is removed.
+    ///
+    /// # Errors
+    /// If `target` is not one of the other copy's snapshots, or the copy cannot be changed.
+    pub fn fork(
+        &self,
+        from_id: &str,
+        from_copy: &Path,
+        copy_id: &str,
+        copy: &Path,
+        target: &str,
+        label: &str,
+    ) -> Result<Snapshot, String> {
+        if !self
+            .list(from_id, from_copy)?
+            .iter()
+            .any(|snapshot| snapshot.id == target)
+        {
+            return Err(format!("no snapshot {target} in that session"));
+        }
+        let source = self.repository(from_id).to_string_lossy().into_owned();
+        let borrowed = "refs/forked/source";
+        self.git(
+            copy_id,
+            copy,
+            &[
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                &source,
+                &format!("{BRANCH}:{borrowed}"),
+            ],
+        )?;
+        self.git(copy_id, copy, &["read-tree", "-u", "--reset", target])?;
+        let made = self.take(copy_id, copy, label, true)?;
+        // The fork's own snapshot now holds every object it needs; the other history is not kept.
+        self.git(copy_id, copy, &["update-ref", "-d", borrowed])?;
+        made.ok_or_else(|| "the fork was not recorded".to_owned())
+    }
+
     /// Removes a copy's snapshots.
     ///
     /// # Errors
@@ -235,7 +277,7 @@ mod tests {
     use crate::testing::{TempDir, repository};
 
     struct Setup {
-        _dir: TempDir,
+        dir: TempDir,
         repo: PathBuf,
         copy: PathBuf,
         id: String,
@@ -260,7 +302,7 @@ mod tests {
             repo,
             copy: copy.path,
             id: copy.id,
-            _dir: dir,
+            dir,
         }
     }
 
@@ -399,6 +441,98 @@ mod tests {
         assert!(
             s.snapshots
                 .restore(&s.id, &s.copy, project_head.trim(), "before", "after")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_fork_starts_from_another_copys_snapshot_and_outlives_it() {
+        let s = setup("snapshot-fork");
+        s.snapshots.start(&s.id, &s.copy, "start").unwrap();
+        std::fs::write(s.copy.join("README.md"), "changed by the agent\n").unwrap();
+        std::fs::write(s.copy.join("added.txt"), "new\n").unwrap();
+        let turn = s
+            .snapshots
+            .snapshot(&s.id, &s.copy, "turn 1")
+            .unwrap()
+            .unwrap();
+        std::fs::write(s.copy.join("later.txt"), "after the fork point\n").unwrap();
+        s.snapshots
+            .snapshot(&s.id, &s.copy, "turn 2")
+            .unwrap()
+            .unwrap();
+
+        let store = Store::open(&s.dir.path().join("fork.sqlite")).unwrap();
+        let other = Copies::new(&store, s.dir.path().join("forks"))
+            .create(&s.repo, "main")
+            .unwrap();
+        s.snapshots.start(&other.id, &other.path, "start").unwrap();
+        let forked = s
+            .snapshots
+            .fork(
+                &s.id,
+                &s.copy,
+                &other.id,
+                &other.path,
+                &turn.id,
+                "forked from turn 1",
+            )
+            .unwrap();
+        let read = |name: &str| std::fs::read_to_string(other.path.join(name)).ok();
+        assert_eq!(read("README.md").as_deref(), Some("changed by the agent\n"));
+        assert_eq!(read("added.txt").as_deref(), Some("new\n"));
+        assert_eq!(read("later.txt"), None, "only what the snapshot held");
+        assert!(
+            s.copy.join("later.txt").exists(),
+            "the original is untouched"
+        );
+
+        s.snapshots.remove(&s.id).unwrap();
+        std::fs::write(other.path.join("README.md"), "edited in the fork\n").unwrap();
+        let start = s.snapshots.list(&other.id, &other.path).unwrap()[0].clone();
+        s.snapshots
+            .restore(
+                &other.id,
+                &other.path,
+                &forked.id,
+                "before",
+                "restored fork",
+            )
+            .unwrap();
+        assert_eq!(read("README.md").as_deref(), Some("changed by the agent\n"));
+        s.snapshots
+            .restore(
+                &other.id,
+                &other.path,
+                &start.id,
+                "before",
+                "restored start",
+            )
+            .unwrap();
+        assert_eq!(
+            read("added.txt"),
+            None,
+            "its whole history works without the original"
+        );
+        let refs = s
+            .snapshots
+            .git(
+                &other.id,
+                &other.path,
+                &["for-each-ref", "--format=%(refname)"],
+            )
+            .unwrap();
+        assert_eq!(refs, BRANCH);
+    }
+
+    #[test]
+    fn only_snapshots_of_the_named_copy_can_be_forked() {
+        let s = setup("snapshot-fork-unknown");
+        s.snapshots.start(&s.id, &s.copy, "start").unwrap();
+        let project_head = git::run(&s.repo, &["rev-parse", "HEAD"]).unwrap();
+        assert!(
+            s.snapshots
+                .fork(&s.id, &s.copy, &s.id, &s.copy, project_head.trim(), "x")
                 .is_err()
         );
     }

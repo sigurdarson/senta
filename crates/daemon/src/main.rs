@@ -424,6 +424,19 @@ fn handle(
                 Err(reason) => DaemonMessage::Failed { request, reason },
             });
         }
+        ClientMessage::Fork {
+            request,
+            session,
+            snapshot,
+        } => {
+            let sessions = Arc::clone(&shared.sessions);
+            let replies = replies.clone();
+            tokio::spawn(async move {
+                if let Err(reason) = sessions.fork(request, &session, &snapshot).await {
+                    let _ = replies.send(DaemonMessage::Failed { request, reason });
+                }
+            });
+        }
         ClientMessage::Restore {
             request,
             session,

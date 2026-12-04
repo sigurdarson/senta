@@ -67,6 +67,13 @@ pub enum ClientMessage {
     Discard { request: u32, session: String },
     /// Asks for a session's transcript so far, redacted. Answered by `history`.
     History { request: u32, session: String },
+    /// Starts a new session from one of a session's snapshots: a new copy holding that snapshot's
+    /// files, with a new agent. The original is untouched. Answered by `sessionStarted`.
+    Fork {
+        request: u32,
+        session: String,
+        snapshot: String,
+    },
     /// Puts a session's copy back as it was at one of its snapshots. The present is snapshotted
     /// first, so this can be undone too. Refused while a turn runs.
     Restore {
@@ -150,6 +157,8 @@ pub struct Session {
     /// Whether its agent is running. A session whose agent is not running, for example after the
     /// daemon restarted, starts it again with the next prompt.
     pub active: bool,
+    /// The session it was forked from, if it was.
+    pub forked_from: Option<String>,
     /// Its snapshots, oldest first. The first is the copy as the session started.
     pub snapshots: Vec<Snapshot>,
 }

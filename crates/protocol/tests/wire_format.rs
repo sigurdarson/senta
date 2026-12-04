@@ -58,6 +58,7 @@ fn session_events() -> Result<(), serde_json::Error> {
                 base: "main".into(),
                 busy: false,
                 active: true,
+                forked_from: None,
                 snapshots: vec![Snapshot {
                     id: "c0".into(),
                     label: "start".into(),
@@ -65,7 +66,7 @@ fn session_events() -> Result<(), serde_json::Error> {
             },
         },
         &json!({ "type": "sessionStarted", "request": 7, "session": {
-            "id": "abc", "agent": "claude", "project": "/p", "base": "main", "busy": false, "active": true,
+            "id": "abc", "agent": "claude", "project": "/p", "base": "main", "busy": false, "active": true, "forkedFrom": null,
             "snapshots": [{ "id": "c0", "label": "start" }] } }),
     )?;
     round_trip(
