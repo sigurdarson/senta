@@ -6,7 +6,7 @@ export type Token = string;
 
 export type DaemonReady = { port: number, token: Token, };
 
-export type ClientMessage = { "type": "hello", token: Token, protocolVersion: number, };
+export type ClientMessage = { "type": "hello", token: Token, protocolVersion: number, } | { "type": "stop" };
 
 export type DaemonMessage = { "type": "welcome", protocolVersion: number, daemonVersion: string, } | { "type": "rejected", reason: RejectReason, };
 

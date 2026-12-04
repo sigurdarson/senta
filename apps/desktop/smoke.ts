@@ -4,7 +4,7 @@
 // cannot fail the check, while a real regression, which slows every launch, still does (decision 0026).
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -66,8 +66,14 @@ async function launch(): Promise<Measurement | undefined> {
     }
   }
   const code = await exited;
+  // The daemon outlives the app, so the app stops it at the end of a smoke test. A daemon that
+  // stopped removed its connection file; one still there means a daemon may still be running.
+  const leftRunning = existsSync(join(dataDir, "daemon", "daemon.json"));
+  if (leftRunning) {
+    console.error("smoke test: the daemon's connection file is still there");
+  }
   rmSync(dataDir, { recursive: true, force: true });
-  return code === 0 ? result : undefined;
+  return code === 0 && !leftRunning ? result : undefined;
 }
 
 async function main(): Promise<number> {
