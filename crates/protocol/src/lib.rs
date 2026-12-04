@@ -23,9 +23,10 @@ impl fmt::Debug for Token {
     }
 }
 
-/// The single line the daemon writes to standard output once it is listening.
-///
-/// Only the process that started the daemon can read it, which is how the token is shared.
+/// Where a running daemon listens, and the token to present. The daemon writes it as one line to the
+/// standard output of whoever started it, and keeps it in a connection file in its data folder that
+/// only its owner can read. Starting the daemon again while one runs prints the running one's line,
+/// so a client always finds the daemon the same way. See docs/decisions/0041.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonReady {
@@ -43,6 +44,8 @@ pub struct DaemonReady {
 pub enum ClientMessage {
     /// The first message on every connection.
     Hello { token: Token, protocol_version: u32 },
+    /// Asks the daemon to stop everything it runs and exit. Only accepted after a welcome.
+    Stop,
 }
 
 /// Messages the daemon sends to a client.

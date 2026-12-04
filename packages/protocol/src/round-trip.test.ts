@@ -1,11 +1,12 @@
 // Starts the real daemon the way a client will, and proves the generated types match what it sends.
 
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { spawn, type ChildProcessByStdio } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import type { Readable } from "node:stream";
 import { test } from "node:test";
 import {
   PROTOCOL_VERSION,
@@ -14,30 +15,45 @@ import {
   type DaemonReady,
 } from "./index.ts";
 
-// The daemon's data goes in a temporary folder, removed after the test, never the real one.
+// Each daemon's data goes in a temporary folder, removed after the test, never the real one.
 const dataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-"));
-const daemon = spawn(
-  "cargo",
-  [
-    "run",
-    "--quiet",
-    "--locked",
-    "--package",
-    "daemon",
-    "--",
-    "--data-dir",
-    dataDir,
-  ],
-  { stdio: ["pipe", "pipe", "inherit"] },
-);
-const exited = new Promise<number | null>((resolve) => {
-  daemon.once("exit", (code) => {
-    resolve(code);
-  });
-});
+const idleDataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-idle-"));
+const started: ChildProcessByStdio<null, Readable, null>[] = [];
 
-async function readReady(): Promise<DaemonReady> {
-  for await (const line of createInterface({ input: daemon.stdout })) {
+function startDaemon(folder: string, ...extra: string[]) {
+  const child = spawn(
+    "cargo",
+    [
+      "run",
+      "--quiet",
+      "--locked",
+      "--package",
+      "daemon",
+      "--",
+      "--data-dir",
+      folder,
+      ...extra,
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  started.push(child);
+  const exited = new Promise<number | null>((resolve) => {
+    child.once("exit", (code) => {
+      resolve(code);
+    });
+  });
+  return { child, exited, ready: readReady(child.stdout) };
+}
+
+function isRunning(child: {
+  exitCode: number | null;
+  signalCode: string | null;
+}) {
+  return child.exitCode === null && child.signalCode === null;
+}
+
+async function readReady(output: Readable): Promise<DaemonReady> {
+  for await (const line of createInterface({ input: output })) {
     const ready: unknown = JSON.parse(line);
     assert.ok(
       typeof ready === "object" &&
@@ -91,14 +107,36 @@ function send(socket: WebSocket, message: ClientMessage): void {
   socket.send(JSON.stringify(message));
 }
 
+/** Connects and is welcomed, as every client does first. */
+async function welcomed(at: DaemonReady): Promise<WebSocket> {
+  const socket = await connect(at.port);
+  const reply = nextMessage(socket);
+  send(socket, {
+    type: "hello",
+    token: at.token,
+    protocolVersion: PROTOCOL_VERSION,
+  });
+  const welcome = await reply;
+  assert.ok(
+    typeof welcome === "object" &&
+      welcome !== null &&
+      "type" in welcome &&
+      welcome.type === "welcome",
+  );
+  return socket;
+}
+
+const daemon = startDaemon(dataDir);
+const connectionFile = join(dataDir, "daemon.json");
 let ready: DaemonReady | undefined;
 
 await test(
   "the daemon starts and says where to connect",
   { timeout: 30_000 },
   async () => {
-    ready = await readReady();
+    ready = await daemon.ready;
     assert.match(ready.token, /^[0-9a-f]{64}$/);
+    assert.ok(existsSync(connectionFile));
   },
 );
 
@@ -148,16 +186,47 @@ await test(
 );
 
 await test(
-  "the daemon exits when its input closes",
-  { timeout: 5_000 },
+  "starting another daemon for the same folder points to the running one",
+  { timeout: 30_000 },
   async () => {
-    daemon.stdin.end();
-    assert.equal(await exited, 0);
+    const second = startDaemon(dataDir);
+    assert.deepEqual(await second.ready, ready);
+    assert.equal(await second.exited, 0);
+    assert.ok(isRunning(daemon.child), "the first daemon keeps running");
   },
 );
 
-// If a test above failed before the daemon could exit, stop it so nothing outlives the test run.
-if (daemon.exitCode === null) {
-  daemon.kill();
+await test(
+  "a stop from a welcomed client stops the daemon and removes its connection file",
+  { timeout: 10_000 },
+  async () => {
+    assert.ok(ready !== undefined);
+    const socket = await welcomed(ready);
+    send(socket, { type: "stop" });
+    assert.equal(await daemon.exited, 0);
+    assert.ok(!existsSync(connectionFile));
+  },
+);
+
+await test(
+  "a daemon with no client stops on its own, and not while a client is connected",
+  { timeout: 30_000 },
+  async () => {
+    const idle = startDaemon(idleDataDir, "--idle-stop-ms", "300");
+    const socket = await welcomed(await idle.ready);
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    assert.ok(isRunning(idle.child), "a connected client keeps it running");
+    socket.close();
+    assert.equal(await idle.exited, 0);
+    assert.ok(!existsSync(join(idleDataDir, "daemon.json")));
+  },
+);
+
+// If a test above failed before a daemon could exit, stop it so nothing outlives the test run.
+for (const child of started) {
+  if (isRunning(child)) {
+    child.kill();
+  }
 }
 rmSync(dataDir, { recursive: true, force: true });
+rmSync(idleDataDir, { recursive: true, force: true });

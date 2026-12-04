@@ -26,6 +26,11 @@ fn hello() -> Result<(), serde_json::Error> {
 }
 
 #[test]
+fn stop() -> Result<(), serde_json::Error> {
+    round_trip(&ClientMessage::Stop, &json!({ "type": "stop" }))
+}
+
+#[test]
 fn welcome() -> Result<(), serde_json::Error> {
     round_trip(
         &DaemonMessage::Welcome {

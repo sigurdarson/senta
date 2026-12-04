@@ -80,6 +80,7 @@ mod tests {
             "{}",
             r#"{"type":"welcome"}"#,
             r#"{"type":"hello"}"#,
+            r#"{"type":"stop"}"#,
         ] {
             assert_eq!(
                 respond(message, &expected()),
