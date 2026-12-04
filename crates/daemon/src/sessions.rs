@@ -49,6 +49,9 @@ you remember of them.";
 const CONTINUED_NOTE: &str = "You are continuing earlier work in your working folder, but your \
 previous conversation with the person could not be restored. Look at the files to see where things \
 stand before relying on any assumption about them.";
+/// Told to the agent of a forked session with its first prompt.
+const FORKED_NOTE: &str = "Your working folder holds work forked from an earlier session, which \
+another agent did. You do not have that conversation. Look at the files to see where things stand.";
 /// How many events a slow client may fall behind before it is disconnected. It then reconnects and
 /// is sent the current state.
 const EVENT_BACKLOG: usize = 1024;
@@ -168,6 +171,7 @@ impl Sessions {
                 base: record.base,
                 busy: false,
                 active: false,
+                forked_from: record.forked_from,
                 snapshots: taken.into_iter().map(snapshot).collect(),
             };
             live.insert(
@@ -252,6 +256,62 @@ impl Sessions {
         base: String,
         agent: String,
     ) -> Result<(), String> {
+        let at = base.clone();
+        self.create(request, project, base, at, agent, None).await
+    }
+
+    /// Starts a new session from snapshot `target` of `session`: a new copy, at the same commit,
+    /// holding that snapshot's files, with the same kind of agent in a new conversation, told where
+    /// its work came from. The original session is untouched (decision 0047).
+    pub async fn fork(
+        self: &Arc<Self>,
+        request: u32,
+        session: &str,
+        target: &str,
+    ) -> Result<(), String> {
+        let (project, base, agent, from_copy, label) = {
+            let live = lock(&self.live);
+            let found = live
+                .get(session)
+                .ok_or_else(|| format!("no session {session}"))?;
+            let label = found
+                .info
+                .snapshots
+                .iter()
+                .find(|snapshot| snapshot.id == target)
+                .map(|snapshot| snapshot.label.clone())
+                .ok_or_else(|| format!("no snapshot {target} in this session"))?;
+            (
+                found.info.project.clone(),
+                found.info.base.clone(),
+                found.info.agent.clone(),
+                found.copy.clone(),
+                label,
+            )
+        };
+        let at_copy = from_copy.clone();
+        let at = blocking(move || Copies::commit_of(&at_copy).map_err(|e| e.to_string())).await?;
+        let from = ForkFrom {
+            session: session.to_owned(),
+            copy: from_copy,
+            snapshot: target.to_owned(),
+            label: format!("forked from {label}"),
+        };
+        self.create(request, project, base, at, agent, Some(from))
+            .await
+    }
+
+    /// Makes a session: a copy of `project` at commit or branch `at`, shown as made from `base`,
+    /// optionally filled from another session's snapshot, with `agent` started in it.
+    async fn create(
+        self: &Arc<Self>,
+        request: u32,
+        project: String,
+        base: String,
+        at: String,
+        agent: String,
+        fork: Option<ForkFrom>,
+    ) -> Result<(), String> {
         let command = self.command(&agent)?;
         if self.closing.load(Ordering::SeqCst) {
             return Err("the daemon is stopping".to_owned());
@@ -262,14 +322,22 @@ impl Sessions {
             snapshots: Arc::clone(&self.snapshots),
             transcripts_dir: self.transcripts_dir.clone(),
         };
-        let (repo, at, name) = (PathBuf::from(&project), base.clone(), agent.clone());
+        let forked_from = fork.as_ref().map(|from| from.session.clone());
+        let plan = Plan {
+            repo: PathBuf::from(&project),
+            at,
+            base: base.clone(),
+            name: agent.clone(),
+            command,
+            fork,
+        };
         let Prepared {
             copy,
-            first,
+            taken,
             transcript,
             running,
             pipes,
-        } = blocking(move || parts.prepare(&repo, &at, &name, &command)).await?;
+        } = blocking(move || parts.prepare(&plan)).await?;
         let transcript = Arc::new(Mutex::new(transcript));
         let connected = self
             .connect(&copy.id, &copy.path, &transcript, running, pipes, None)
@@ -295,7 +363,8 @@ impl Sessions {
             base,
             busy: false,
             active: true,
-            snapshots: vec![snapshot(first)],
+            forked_from: forked_from.clone(),
+            snapshots: taken.into_iter().map(snapshot).collect(),
         };
         lock(&self.live).insert(
             copy.id,
@@ -306,7 +375,11 @@ impl Sessions {
                 agent: Some(agent_process),
                 agent_session: Some(agent_session),
                 turns: 0,
-                notes: vec![],
+                notes: if forked_from.is_some() {
+                    vec![FORKED_NOTE]
+                } else {
+                    vec![]
+                },
             },
         );
         let _ = self.events.send(DaemonMessage::SessionStarted {
@@ -787,37 +860,56 @@ struct Parts {
     transcripts_dir: PathBuf,
 }
 
-/// A copy with its first snapshot, an empty transcript, its record, and its agent started.
+/// Where a fork's files come from: a snapshot of another session.
+struct ForkFrom {
+    session: String,
+    copy: PathBuf,
+    snapshot: String,
+    /// The label of the fork's own snapshot of those files.
+    label: String,
+}
+
+/// What a new session is made from.
+struct Plan {
+    repo: PathBuf,
+    /// The commit or branch the copy is made at.
+    at: String,
+    /// What the session shows it was made from.
+    base: String,
+    name: String,
+    command: Vec<String>,
+    fork: Option<ForkFrom>,
+}
+
+/// A copy with its first snapshots, an empty transcript, its record, and its agent started.
 struct Prepared {
     copy: variations::CopyRecord,
-    first: variations::Snapshot,
+    taken: Vec<variations::Snapshot>,
     transcript: Transcript,
     running: Running,
     pipes: variations::Pipes,
 }
 
 impl Parts {
-    /// Makes a copy of `repo` at `at`, snapshots it, starts its transcript, records the session and
-    /// starts the agent in it. If any step fails, everything made so far is removed again.
-    fn prepare(
-        &self,
-        repo: &Path,
-        at: &str,
-        name: &str,
-        command: &[String],
-    ) -> Result<Prepared, String> {
+    /// Makes the copy a plan describes, snapshots it, fills it from another session's snapshot for
+    /// a fork, starts its transcript, records the session and starts the agent in it. If any step
+    /// fails, everything made so far is removed again.
+    fn prepare(&self, plan: &Plan) -> Result<Prepared, String> {
         let store = lock(&self.store);
         let copies = Copies::new(&store, self.copies_dir.clone());
-        let copy = copies.create(repo, at).map_err(|e| e.to_string())?;
+        let copy = copies
+            .create(&plan.repo, &plan.at)
+            .map_err(|e| e.to_string())?;
         let transcript_path = transcript::path(&self.transcripts_dir, &copy.id);
         let record = SessionRecord {
             id: copy.id.clone(),
-            agent: name.to_owned(),
-            project: repo.to_string_lossy().into_owned(),
-            base: at.to_owned(),
+            agent: plan.name.clone(),
+            project: plan.repo.to_string_lossy().into_owned(),
+            base: plan.base.clone(),
             agent_session: None,
             turns: 0,
             created_at_ms: copy.created_at_ms,
+            forked_from: plan.fork.as_ref().map(|from| from.session.clone()),
         };
         let started = store
             .insert_session(&record)
@@ -828,23 +920,38 @@ impl Parts {
                     .map_err(|e| format!("could not take the first snapshot: {e}"))
             })
             .and_then(|first| {
-                Transcript::create(&transcript_path, secrets_for(repo, &copy.path))
-                    .map(|t| (first, t))
+                let mut taken = vec![first];
+                if let Some(from) = &plan.fork {
+                    taken.push(self.snapshots.fork(
+                        &from.session,
+                        &from.copy,
+                        &copy.id,
+                        &copy.path,
+                        &from.snapshot,
+                        &from.label,
+                    )?);
+                }
+                Ok(taken)
             })
-            .and_then(|(first, transcript)| {
-                command_spec(command, copy.path.clone())
+            .and_then(|taken| {
+                Transcript::create(&transcript_path, secrets_for(&plan.repo, &copy.path))
+                    .map(|t| (taken, t))
+            })
+            .and_then(|(taken, transcript)| {
+                command_spec(&plan.command, copy.path.clone())
                     .map_err(|e| e.to_string())
                     .and_then(|spec| {
                         Processes::new(&store)
                             .start_piped(&spec)
                             .map_err(|e| e.to_string())
                     })
-                    .map(|(running, pipes)| (first, transcript, running, pipes))
+                    .map(|(running, pipes)| (taken, transcript, running, pipes))
             });
+        let name = &plan.name;
         match started {
-            Ok((first, transcript, running, pipes)) => Ok(Prepared {
+            Ok((taken, transcript, running, pipes)) => Ok(Prepared {
                 copy,
-                first,
+                taken,
                 transcript,
                 running,
                 pipes,

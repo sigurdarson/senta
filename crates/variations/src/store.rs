@@ -32,6 +32,7 @@ const MIGRATIONS: &[&str] = &[
         turns INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL
     );",
+    "ALTER TABLE sessions ADD COLUMN forked_from TEXT;",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,6 +250,8 @@ pub struct SessionRecord {
     pub agent_session: Option<String>,
     pub turns: u32,
     pub created_at_ms: i64,
+    /// The session this one was forked from, if it was.
+    pub forked_from: Option<String>,
 }
 
 impl Store {
@@ -256,8 +259,9 @@ impl Store {
     /// If the database cannot be written, or no copy has the session's id.
     pub fn insert_session(&self, session: &SessionRecord) -> Result<(), StoreError> {
         self.connection.execute(
-            "INSERT INTO sessions (id, agent, project, base, agent_session, turns, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO sessions
+             (id, agent, project, base, agent_session, turns, created_at, forked_from)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 session.id,
                 session.agent,
@@ -265,7 +269,8 @@ impl Store {
                 session.base,
                 session.agent_session,
                 session.turns,
-                session.created_at_ms
+                session.created_at_ms,
+                session.forked_from
             ],
         )?;
         Ok(())
@@ -299,7 +304,7 @@ impl Store {
     /// If the database cannot be read.
     pub fn sessions(&self) -> Result<Vec<SessionRecord>, StoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT id, agent, project, base, agent_session, turns, created_at
+            "SELECT id, agent, project, base, agent_session, turns, created_at, forked_from
              FROM sessions ORDER BY created_at, id",
         )?;
         let rows = statement.query_map([], |row| {
@@ -311,6 +316,7 @@ impl Store {
                 agent_session: row.get(4)?,
                 turns: row.get(5)?,
                 created_at_ms: row.get(6)?,
+                forked_from: row.get(7)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -422,6 +428,7 @@ mod tests {
             agent_session: None,
             turns: 0,
             created_at_ms: 1,
+            forked_from: Some("b".into()),
         };
         assert!(
             store.insert_session(&session).is_err(),

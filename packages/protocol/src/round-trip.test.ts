@@ -433,6 +433,54 @@ await test(
     assert.deepEqual(outside.snapshots, [], "a turn that changed nothing");
     assert.ok(!existsSync(join(dataDir, "copies", "senta-round-trip.txt")));
 
+    // A fork from the turn that wrote the file has it; the original carries on untouched.
+    const wrote = inside.snapshots[0];
+    assert.ok(wrote !== undefined);
+    send(socket, {
+      type: "fork",
+      request: 40,
+      session: id,
+      snapshot: wrote.id,
+    });
+    const fork = (await until("sessionStarted", (m) => m.request === 40))
+      .message.session;
+    assert.equal(fork.forkedFrom, id);
+    assert.deepEqual(
+      fork.snapshots.map((snapshot) => snapshot.label),
+      ["start", "forked from turn 3"],
+    );
+    assert.ok(
+      existsSync(join(dataDir, "copies", fork.id, "senta-round-trip.txt")),
+    );
+    const forkTurn = await (async () => {
+      send(socket, {
+        type: "prompt",
+        request: 41,
+        session: fork.id,
+        text: "whoami",
+      });
+      const { seen } = await until("turnEnded", (m) => m.session === fork.id);
+      return entries(seen, fork.id)
+        .flatMap((entry) => (entry.type === "agentText" ? [entry.text] : []))
+        .join("");
+    })();
+    assert.match(
+      forkTurn,
+      / 2$/,
+      "the fork's agent was told where its work came from",
+    );
+    send(socket, { type: "fork", request: 42, session: id, snapshot: "nope" });
+    assert.match(
+      (await until("failed", (m) => m.request === 42)).message.reason,
+      /no snapshot/,
+    );
+    send(socket, { type: "discard", request: 43, session: fork.id });
+    await until("sessionEnded", (m) => m.session === fork.id);
+    assert.ok(
+      existsSync(join(copy, "senta-round-trip.txt")),
+      "the original keeps its work",
+    );
+
     const start = session.snapshots[0];
     assert.ok(start !== undefined);
     send(socket, {
