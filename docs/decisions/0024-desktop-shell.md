@@ -1,6 +1,6 @@
 # 0024 The desktop shell
 
-Status: accepted, 2026-12-02
+Status: accepted, 2026-12-02. How the daemon is started and found is replaced by 0041.
 
 ## Context
 
