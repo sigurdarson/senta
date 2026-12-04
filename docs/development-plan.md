@@ -125,11 +125,12 @@ Each phase ends with exit criteria. Do not start a phase until the previous one 
 
 **Goal:** run an agent inside a variation and trust what happened.
 
-- The adapter layer and the first supported agents.
+- The adapter layer, through the Agent Client Protocol (0040), and the first supported agents, starting with Claude.
 - Streaming transcripts.
 - An automatic snapshot at every agent turn and every human save.
 - Interrupt, resume, and fork from any snapshot.
 - Sessions survive an interface restart.
+- An early, functional interface: a list of variations and each agent's live transcript, so Phase 3's work can be seen and used as it is built. Phase 4 grows from it. This is the first real interface, so React arrives here (0024).
 
 **Exit:** several agents run in parallel on a fixture. Any turn can be undone. Closing and reopening the interface loses nothing.
 

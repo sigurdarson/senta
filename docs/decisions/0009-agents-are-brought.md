@@ -1,6 +1,6 @@
 # 0009 Agents are brought, not built
 
-Status: accepted, 2026-12-01
+Status: accepted, 2026-12-01. The open protocol is the Agent Client Protocol; see 0040.
 
 ## Context
 
