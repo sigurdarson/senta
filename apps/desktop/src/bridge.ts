@@ -3,7 +3,12 @@
 import type { DaemonReady } from "@senta/protocol";
 
 export type ConnectionStatus =
-  | { state: "connected"; daemonVersion: string }
+  | {
+      state: "connected";
+      daemonVersion: string;
+      /** Milliseconds from asking for the daemon's address to each connection step, for the smoke test. */
+      steps: { address: number; open: number; welcome: number };
+    }
   | { state: "failed"; reason: string };
 
 export interface Bridge {
@@ -38,7 +43,13 @@ export function isConnectionStatus(value: unknown): value is ConnectionStatus {
     return false;
   }
   if (value.state === "connected") {
-    return "daemonVersion" in value && typeof value.daemonVersion === "string";
+    return (
+      "daemonVersion" in value &&
+      typeof value.daemonVersion === "string" &&
+      "steps" in value &&
+      typeof value.steps === "object" &&
+      value.steps !== null
+    );
   }
   return (
     value.state === "failed" &&

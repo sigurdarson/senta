@@ -47,7 +47,10 @@ async function launch(): Promise<Measurement | undefined> {
       `--smoke-test-data=${dataDir}`,
       ...(DISABLE_GPU ? ["--disable-gpu"] : []),
     ],
-    { stdio: ["ignore", "pipe", "inherit"] },
+    {
+      stdio: ["ignore", "pipe", "inherit"],
+      env: { ...process.env, SENTA_TIMINGS: "1" },
+    },
   );
   let result: Measurement | undefined;
   const exited = new Promise<number>((resolve) => {

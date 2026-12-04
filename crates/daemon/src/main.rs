@@ -62,7 +62,16 @@ fn options(mut args: impl Iterator<Item = OsString>) -> Result<Options, String> 
     Ok(options)
 }
 
+/// Prints how long each startup and handshake step took, when `SENTA_TIMINGS` is set, as the smoke
+/// test does. It names steps and times only, never values.
+fn timing(step: &str, since: std::time::Instant) {
+    if std::env::var_os("SENTA_TIMINGS").is_some() {
+        eprintln!("daemon timing: {step} {} ms", since.elapsed().as_millis());
+    }
+}
+
 async fn run() -> Result<(), String> {
+    let started = std::time::Instant::now();
     let options = options(std::env::args_os().skip(1))?;
     let token = token::generate().map_err(|e| format!("could not create a token: {e}"))?;
     if let Some(dir) = options.reports_dir {
@@ -75,6 +84,7 @@ async fn run() -> Result<(), String> {
     std::fs::create_dir_all(&data_dir)
         .map_err(|e| format!("could not create {}: {e}", data_dir.display()))?;
     let store = Store::open(&data_dir.join("state.sqlite")).map_err(|e| e.to_string())?;
+    timing("state opened", started);
     // Before serving anyone, finish or undo whatever a previous run left half done. Processes go
     // first, so nothing is still running in a copy when the copy is removed.
     let stopped = Processes::new(&store)
@@ -89,6 +99,7 @@ async fn run() -> Result<(), String> {
     if !recovery.is_empty() {
         eprintln!("daemon: recovered after an earlier run: {recovery:?}");
     }
+    timing("recovered", started);
     let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
         .await
         .map_err(|e| format!("could not listen: {e}"))?;
@@ -142,15 +153,18 @@ async fn wait_for_stdin_to_close() {
 }
 
 async fn serve(stream: TcpStream, token: Token) {
+    let accepted = std::time::Instant::now();
     let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await else {
         return;
     };
+    timing("websocket upgraded", accepted);
     let Ok(Some(Ok(Message::Text(first)))) =
         tokio::time::timeout(HELLO_TIMEOUT, socket.next()).await
     else {
         let _ = socket.close(None).await;
         return;
     };
+    timing("hello received", accepted);
     let reply = handshake::respond(first.as_str(), &token);
     let welcomed = matches!(reply, DaemonMessage::Welcome { .. });
     let Ok(encoded) = serde_json::to_string(&reply) else {
