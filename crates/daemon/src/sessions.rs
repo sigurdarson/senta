@@ -2,8 +2,8 @@
 //!
 //! Starting a session makes a copy, starts the agent in it as a supervised process tree, and opens an
 //! Agent Client Protocol session whose working folder is the copy. Everything a session does is sent
-//! to every connected client as it happens. Nothing of a transcript is stored yet: storing comes with
-//! redaction, so that no environment value is ever written down. The copy is snapshotted as the
+//! to every connected client as it happens, and kept in the session's transcript, both redacted
+//! (decision 0045). The copy is snapshotted as the
 //! session starts and after every turn that changed it, and can be put back at any snapshot
 //! (decision 0044).
 //!
@@ -28,6 +28,7 @@ use tokio::sync::{broadcast, mpsc, watch};
 use variations::{Copies, Processes, Running, Snapshots, Store, command_spec};
 
 use crate::Hold;
+use crate::transcript::{self, Transcript};
 
 /// How long an agent has to start and open a session. Generous, because an agent installed through a
 /// package runner may first be downloaded.
@@ -52,10 +53,12 @@ pub fn default_agents() -> BTreeMap<String, Vec<String>> {
 }
 
 type Tree = Arc<Mutex<Option<Running>>>;
+type Shared<T> = Arc<Mutex<T>>;
 
 struct Live {
     info: Session,
     copy: PathBuf,
+    transcript: Shared<Transcript>,
     link: Arc<Link>,
     acp_session: SessionId,
     tree: Tree,
@@ -68,6 +71,7 @@ pub struct Sessions {
     store: Arc<Mutex<Store>>,
     copies_dir: PathBuf,
     snapshots: Arc<Snapshots>,
+    transcripts_dir: PathBuf,
     agents: BTreeMap<String, Vec<String>>,
     live: Mutex<HashMap<String, Live>>,
     events: broadcast::Sender<DaemonMessage>,
@@ -93,6 +97,7 @@ impl Sessions {
         store: Store,
         copies_dir: PathBuf,
         snapshots: Snapshots,
+        transcripts_dir: PathBuf,
         agents: BTreeMap<String, Vec<String>>,
         holds: Arc<watch::Sender<usize>>,
     ) -> Arc<Self> {
@@ -100,6 +105,7 @@ impl Sessions {
             store: Arc::new(Mutex::new(store)),
             copies_dir,
             snapshots: Arc::new(snapshots),
+            transcripts_dir,
             agents,
             live: Mutex::new(HashMap::new()),
             events: broadcast::Sender::new(EVENT_BACKLOG),
@@ -126,11 +132,29 @@ impl Sessions {
         self.events.subscribe()
     }
 
-    fn emit(&self, session: &str, entry: TranscriptEntry) {
-        let _ = self.events.send(DaemonMessage::Transcript {
-            session: session.to_owned(),
-            entry,
-        });
+    /// Records an entry in a session's transcript and sends what it shows, redacted, to every client.
+    fn emit(&self, session: &str, transcript: &Mutex<Transcript>, entry: TranscriptEntry) {
+        let shown = lock(transcript).record(entry);
+        self.send_entries(session, shown);
+    }
+
+    fn send_entries(&self, session: &str, entries: Vec<(u32, TranscriptEntry)>) {
+        for (index, entry) in entries {
+            let _ = self.events.send(DaemonMessage::Transcript {
+                session: session.to_owned(),
+                index,
+                entry,
+            });
+        }
+    }
+
+    /// A live session's transcript so far.
+    pub fn history(&self, session: &str) -> Result<Vec<TranscriptEntry>, String> {
+        // Only the id of a running session is used to find a file, never one a client made up.
+        if !lock(&self.live).contains_key(session) {
+            return Err(format!("no session {session}"));
+        }
+        transcript::read(&transcript::path(&self.transcripts_dir, session))
     }
 
     /// Starts `agent` in a new copy of `project` at `base`.
@@ -149,45 +173,30 @@ impl Sessions {
         if self.closing.load(Ordering::SeqCst) {
             return Err("the daemon is stopping".to_owned());
         }
-        let store = Arc::clone(&self.store);
-        let copies_dir = self.copies_dir.clone();
-        let snapshots = Arc::clone(&self.snapshots);
+        let parts = Parts {
+            store: Arc::clone(&self.store),
+            copies_dir: self.copies_dir.clone(),
+            snapshots: Arc::clone(&self.snapshots),
+            transcripts_dir: self.transcripts_dir.clone(),
+        };
         let (repo, at, name) = (PathBuf::from(&project), base.clone(), agent.clone());
-        let (copy, first, running, pipes) = blocking(move || {
-            let store = lock(&store);
-            let copies = Copies::new(&store, copies_dir);
-            let copy = copies.create(&repo, &at).map_err(|e| e.to_string())?;
-            let started = snapshots
-                .start(&copy.id, &copy.path, "start")
-                .map_err(|e| format!("could not take the first snapshot: {e}"))
-                .and_then(|first| {
-                    command_spec(&command, copy.path.clone())
-                        .map_err(|e| e.to_string())
-                        .and_then(|spec| {
-                            Processes::new(&store)
-                                .start_piped(&spec)
-                                .map_err(|e| e.to_string())
-                        })
-                        .map(|(running, pipes)| (first, running, pipes))
-                });
-            match started {
-                Ok((first, running, pipes)) => Ok((copy, first, running, pipes)),
-                Err(error) => {
-                    let _ = snapshots.remove(&copy.id);
-                    let _ = copies.remove(&copy.id);
-                    Err(format!("could not start {name}: {error}"))
-                }
-            }
-        })
-        .await?;
+        let Prepared {
+            copy,
+            first,
+            transcript,
+            running,
+            pipes,
+        } = blocking(move || parts.prepare(&repo, &at, &name, &command)).await?;
 
         let tree: Tree = Arc::new(Mutex::new(Some(running)));
         tokio::spawn(observe(Arc::clone(&tree)));
         let (link, incoming) = Link::new(pipes.stdout, pipes.stdin);
         let link = Arc::new(link);
+        let transcript = Arc::new(Mutex::new(transcript));
         tokio::spawn(Arc::clone(self).serve_agent(
             copy.id.clone(),
             copy.path.clone(),
+            Arc::clone(&transcript),
             Arc::clone(&link),
             incoming,
         ));
@@ -221,6 +230,7 @@ impl Sessions {
             Live {
                 info: info.clone(),
                 copy: copy.path,
+                transcript,
                 link,
                 acp_session,
                 tree,
@@ -237,7 +247,7 @@ impl Sessions {
 
     /// Sends a prompt. The turn runs on its own; its end is announced to every client.
     pub fn prompt(self: &Arc<Self>, session: &str, text: String) -> Result<(), String> {
-        let (link, acp_session, copy, turn, restored) = {
+        let (link, acp_session, copy, transcript, turn, restored) = {
             let mut live = lock(&self.live);
             let found = live
                 .get_mut(session)
@@ -251,11 +261,16 @@ impl Sessions {
                 Arc::clone(&found.link),
                 found.acp_session.clone(),
                 found.copy.clone(),
+                Arc::clone(&found.transcript),
                 found.turns,
                 std::mem::take(&mut found.restored),
             )
         };
-        self.emit(session, TranscriptEntry::Prompt { text: text.clone() });
+        self.emit(
+            session,
+            &transcript,
+            TranscriptEntry::Prompt { text: text.clone() },
+        );
         // A running turn keeps the daemon from stopping when idle (decision 0041).
         let hold = Hold::new(Arc::clone(&self.holds));
         let this = Arc::clone(self);
@@ -283,6 +298,10 @@ impl Sessions {
             let id = session.clone();
             let taken =
                 blocking(move || snapshots.snapshot(&id, &copy, &format!("turn {turn}"))).await;
+            // Text held back in case it was the start of a secret is shown as the turn ends.
+            let rest = lock(&transcript).flush();
+            this.send_entries(&session, rest);
+            let outcome = lock(&transcript).outcome(outcome);
             this.finish(&session, taken.map(|taken| taken.into_iter().collect()));
             let _ = this
                 .events
@@ -359,12 +378,14 @@ impl Sessions {
         Ok(())
     }
 
-    /// Removes a copy and its snapshots.
+    /// Removes a copy, its snapshots and its transcript.
     async fn remove_copy(&self, id: &str) -> Result<(), String> {
         let store = Arc::clone(&self.store);
         let snapshots = Arc::clone(&self.snapshots);
+        let transcript_path = transcript::path(&self.transcripts_dir, id);
         let (copies_dir, id) = (self.copies_dir.clone(), id.to_owned());
         blocking(move || {
+            transcript::remove(&transcript_path)?;
             snapshots.remove(&id)?;
             Copies::new(&lock(&store), copies_dir)
                 .remove(&id)
@@ -438,6 +459,7 @@ impl Sessions {
         self: Arc<Self>,
         session: String,
         copy: PathBuf,
+        transcript: Shared<Transcript>,
         link: Arc<Link>,
         mut incoming: mpsc::UnboundedReceiver<Incoming>,
     ) {
@@ -453,6 +475,7 @@ impl Sessions {
                     link.respond(&id, Ok(ClientResponse::RequestPermissionResponse(answer)));
                     self.emit(
                         &session,
+                        &transcript,
                         TranscriptEntry::Permission {
                             tool_call: asked.tool_call.tool_call_id.to_string(),
                             title: asked.tool_call.fields.title.clone(),
@@ -466,7 +489,7 @@ impl Sessions {
                 }
                 Incoming::Notification(AgentNotification::SessionNotification(notification)) => {
                     if let Some(entry) = entry(notification.update) {
-                        self.emit(&session, entry);
+                        self.emit(&session, &transcript, entry);
                     }
                 }
                 Incoming::Notification(_) => {}
@@ -480,6 +503,76 @@ impl Sessions {
                 session,
                 reason: "the agent exited".to_owned(),
             });
+        }
+    }
+}
+
+/// What starting a session needs from the daemon, to use off its thread.
+struct Parts {
+    store: Arc<Mutex<Store>>,
+    copies_dir: PathBuf,
+    snapshots: Arc<Snapshots>,
+    transcripts_dir: PathBuf,
+}
+
+/// A copy with its first snapshot, an empty transcript, and its agent started.
+struct Prepared {
+    copy: variations::CopyRecord,
+    first: variations::Snapshot,
+    transcript: Transcript,
+    running: Running,
+    pipes: variations::Pipes,
+}
+
+impl Parts {
+    /// Makes a copy of `repo` at `at`, snapshots it, starts its transcript and starts the agent in it.
+    /// If any step fails, everything made so far is removed again.
+    fn prepare(
+        &self,
+        repo: &Path,
+        at: &str,
+        name: &str,
+        command: &[String],
+    ) -> Result<Prepared, String> {
+        let store = lock(&self.store);
+        let copies = Copies::new(&store, self.copies_dir.clone());
+        let copy = copies.create(repo, at).map_err(|e| e.to_string())?;
+        let transcript_path = transcript::path(&self.transcripts_dir, &copy.id);
+        let started = self
+            .snapshots
+            .start(&copy.id, &copy.path, "start")
+            .map_err(|e| format!("could not take the first snapshot: {e}"))
+            .and_then(|first| {
+                let environment = std::env::vars_os().filter_map(|(name, value)| {
+                    Some((name.into_string().ok()?, value.into_string().ok()?))
+                });
+                let secrets = transcript::secrets(&[repo, &copy.path], environment);
+                Transcript::create(&transcript_path, secrets).map(|t| (first, t))
+            })
+            .and_then(|(first, transcript)| {
+                command_spec(command, copy.path.clone())
+                    .map_err(|e| e.to_string())
+                    .and_then(|spec| {
+                        Processes::new(&store)
+                            .start_piped(&spec)
+                            .map_err(|e| e.to_string())
+                    })
+                    .map(|(running, pipes)| (first, transcript, running, pipes))
+            });
+        match started {
+            Ok((first, transcript, running, pipes)) => Ok(Prepared {
+                copy,
+                first,
+                transcript,
+                running,
+                pipes,
+            }),
+            Err(error) => {
+                let _ = transcript::remove(&transcript_path);
+                let _ = self.snapshots.remove(&copy.id);
+                let _ = copies.remove(&copy.id);
+                Err(format!("could not start {name}: {error}"))
+            }
         }
     }
 }

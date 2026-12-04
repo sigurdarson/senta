@@ -65,6 +65,8 @@ pub enum ClientMessage {
     Cancel { request: u32, session: String },
     /// Stops the session's agent and removes its copy, with everything in it.
     Discard { request: u32, session: String },
+    /// Asks for a session's transcript so far, redacted. Answered by `history`.
+    History { request: u32, session: String },
     /// Puts a session's copy back as it was at one of its snapshots. The present is snapshotted
     /// first, so this can be undone too. Refused while a turn runs.
     Restore {
@@ -98,10 +100,19 @@ pub enum DaemonMessage {
     Failed { request: u32, reason: String },
     /// A session started. Sent to every client; `request` is the one that asked for it.
     SessionStarted { request: u32, session: Session },
-    /// One more entry in a session's transcript. Sent to every client.
+    /// One more entry in a session's transcript, already redacted (decision 0045). Sent to every
+    /// client. `index` is its place in the transcript, counting from zero, so a client that also
+    /// asked for the history can tell which entries it already has.
     Transcript {
         session: String,
+        index: u32,
         entry: TranscriptEntry,
+    },
+    /// A session's transcript so far, already redacted. The entry at position `i` has index `i`.
+    History {
+        request: u32,
+        session: String,
+        entries: Vec<TranscriptEntry>,
     },
     /// A session's turn is over. Sent to every client.
     TurnEnded {

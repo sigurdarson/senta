@@ -12,6 +12,7 @@ mod platform;
 mod reports;
 mod sessions;
 mod token;
+mod transcript;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -163,6 +164,11 @@ async fn run() -> Result<(), String> {
     if orphaned > 0 {
         eprintln!("daemon: removed the snapshots of {orphaned} copies that are gone");
     }
+    let transcripts_dir = data_dir.join("transcripts");
+    let orphaned = retain_transcripts(&transcripts_dir, &copies)?;
+    if orphaned > 0 {
+        eprintln!("daemon: removed the transcripts of {orphaned} copies that are gone");
+    }
     timing("recovered", started);
     let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
         .await
@@ -186,6 +192,7 @@ async fn run() -> Result<(), String> {
             store,
             data_dir.join("copies"),
             snapshots,
+            transcripts_dir,
             options.agents,
             Arc::clone(&holds),
         ),
@@ -203,6 +210,29 @@ async fn run() -> Result<(), String> {
     // Dropping the instance removes the connection file and frees the folder for the next daemon.
     drop(instance);
     Ok(())
+}
+
+/// Removes the transcripts of copies that are gone, as recovery does. Returns how many.
+fn retain_transcripts(
+    dir: &std::path::Path,
+    copies: &std::collections::BTreeSet<String>,
+) -> Result<usize, String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Ok(0);
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let owner = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_suffix(".jsonl"));
+        if !owner.is_some_and(|id| copies.contains(id)) && path.is_file() {
+            transcript::remove(&path)?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
 }
 
 /// What every connection shares.
@@ -379,6 +409,16 @@ fn handle(
             if let Err(reason) = shared.sessions.cancel(&session) {
                 fail(request, reason);
             }
+        }
+        ClientMessage::History { request, session } => {
+            let _ = replies.send(match shared.sessions.history(&session) {
+                Ok(entries) => DaemonMessage::History {
+                    request,
+                    session,
+                    entries,
+                },
+                Err(reason) => DaemonMessage::Failed { request, reason },
+            });
         }
         ClientMessage::Restore {
             request,

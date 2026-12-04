@@ -70,13 +70,14 @@ fn session_events() -> Result<(), serde_json::Error> {
     round_trip(
         &DaemonMessage::Transcript {
             session: "abc".into(),
+            index: 3,
             entry: TranscriptEntry::ToolCall {
                 id: "t1".into(),
                 title: "Edit".into(),
                 status: ToolStatus::InProgress,
             },
         },
-        &json!({ "type": "transcript", "session": "abc", "entry": {
+        &json!({ "type": "transcript", "session": "abc", "index": 3, "entry": {
             "type": "toolCall", "id": "t1", "title": "Edit", "status": "inProgress" } }),
     )?;
     round_trip(
