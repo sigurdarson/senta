@@ -13,6 +13,7 @@ mod platform;
 mod processes;
 mod recipe;
 mod resources;
+mod snapshots;
 mod store;
 #[cfg(test)]
 mod testing;
@@ -26,5 +27,6 @@ pub use recipe::{
     Framework, PORT_PLACEHOLDER, RECIPE_FILE, Recipe, RecipeError, Service, command_spec,
 };
 pub use resources::{Machine, ResourceError, estimate, tree_memory};
+pub use snapshots::{Snapshot, Snapshots};
 pub use store::{CopyRecord, CopyState, ProcessRecord, Store, StoreError};
 pub use variation::{LaunchError, Limits, Teardown, Timings, Variation, launch, teardown};

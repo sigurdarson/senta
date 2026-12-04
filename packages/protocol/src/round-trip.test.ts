@@ -341,14 +341,26 @@ await test(
     const { session } = (await until("sessionStarted", (m) => m.request === 2))
       .message;
     assert.equal(session.agent, "fake");
+    assert.deepEqual(
+      session.snapshots.map((snapshot) => snapshot.label),
+      ["start"],
+    );
     const id = session.id;
+    const copy = join(dataDir, "copies", id);
     const turn = async (request: number, text: string) => {
       send(socket, { type: "prompt", request, session: id, text });
       const { message, seen } = await until(
         "turnEnded",
         (m) => m.session === id,
       );
-      return { outcome: message.outcome, entries: entries(seen, id) };
+      const snapshots = seen.flatMap((m) =>
+        isType(m, "snapshot") && m.session === id ? [m.snapshot] : [],
+      );
+      return {
+        outcome: message.outcome,
+        entries: entries(seen, id),
+        snapshots,
+      };
     };
 
     const said = await turn(3, "say hello round trip");
@@ -369,6 +381,11 @@ await test(
       ),
       "a write inside the copy is allowed",
     );
+    assert.deepEqual(
+      inside.snapshots.map((snapshot) => snapshot.label),
+      ["turn 2"],
+    );
+    assert.ok(existsSync(join(copy, "senta-round-trip.txt")));
     const outside = await turn(5, "write ../senta-round-trip.txt outside");
     assert.ok(
       outside.entries.some(
@@ -376,7 +393,39 @@ await test(
       ),
       "a write outside the copy is denied",
     );
+    assert.deepEqual(outside.snapshots, [], "a turn that changed nothing");
     assert.ok(!existsSync(join(dataDir, "copies", "senta-round-trip.txt")));
+
+    const start = session.snapshots[0];
+    assert.ok(start !== undefined);
+    send(socket, {
+      type: "restore",
+      request: 20,
+      session: id,
+      snapshot: start.id,
+    });
+    const restored = await until("restored", (m) => m.session === id);
+    assert.equal(restored.message.snapshot, start.id);
+    assert.ok(
+      !existsSync(join(copy, "senta-round-trip.txt")),
+      "restoring the first snapshot undoes the agent's write",
+    );
+    assert.deepEqual(
+      restored.seen.flatMap((m) =>
+        isType(m, "snapshot") ? [m.snapshot.label] : [],
+      ),
+      ["restored start"],
+    );
+    send(socket, {
+      type: "restore",
+      request: 21,
+      session: id,
+      snapshot: "nope",
+    });
+    assert.match(
+      (await until("failed", (m) => m.request === 21)).message.reason,
+      /no snapshot/,
+    );
 
     send(socket, { type: "prompt", request: 6, session: id, text: "wait" });
     send(socket, { type: "prompt", request: 7, session: id, text: "say no" });

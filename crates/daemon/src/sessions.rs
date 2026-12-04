@@ -3,7 +3,9 @@
 //! Starting a session makes a copy, starts the agent in it as a supervised process tree, and opens an
 //! Agent Client Protocol session whose working folder is the copy. Everything a session does is sent
 //! to every connected client as it happens. Nothing of a transcript is stored yet: storing comes with
-//! redaction, so that no environment value is ever written down.
+//! redaction, so that no environment value is ever written down. The copy is snapshotted as the
+//! session starts and after every turn that changed it, and can be put back at any snapshot
+//! (decision 0044).
 //!
 //! The store, copies and process trees are used from blocking tasks, since git and process control
 //! block, and the daemon runs on a single thread.
@@ -21,9 +23,9 @@ use agents::acp::{
     StopReason, TextContent, ToolCallStatus,
 };
 use agents::{Incoming, Link, ProtocolVersion, permission};
-use protocol::{DaemonMessage, Session, ToolStatus, TranscriptEntry, TurnOutcome};
+use protocol::{DaemonMessage, Session, Snapshot, ToolStatus, TranscriptEntry, TurnOutcome};
 use tokio::sync::{broadcast, mpsc, watch};
-use variations::{Copies, Processes, Running, Store, command_spec};
+use variations::{Copies, Processes, Running, Snapshots, Store, command_spec};
 
 use crate::Hold;
 
@@ -34,6 +36,11 @@ const AGENT_START: Duration = Duration::from_secs(120);
 const STOP_GRACE: Duration = Duration::from_secs(5);
 /// How often an agent's process tree is looked at, so a process that leaves it is still known.
 const OBSERVE_EVERY: Duration = Duration::from_secs(2);
+/// Told to an agent with its next prompt after its copy was restored, since what it remembers of the
+/// files may no longer be true.
+const RESTORED_NOTE: &str = "Since your last turn, the files in your working folder were restored \
+to an earlier snapshot by the person you are working with. Read files again before relying on what \
+you remember of them.";
 /// How many events a slow client may fall behind before it is disconnected. It then reconnects and
 /// is sent the current state.
 const EVENT_BACKLOG: usize = 1024;
@@ -48,14 +55,19 @@ type Tree = Arc<Mutex<Option<Running>>>;
 
 struct Live {
     info: Session,
+    copy: PathBuf,
     link: Arc<Link>,
     acp_session: SessionId,
     tree: Tree,
+    turns: u32,
+    /// Whether the copy was restored since the agent's last turn.
+    restored: bool,
 }
 
 pub struct Sessions {
     store: Arc<Mutex<Store>>,
     copies_dir: PathBuf,
+    snapshots: Arc<Snapshots>,
     agents: BTreeMap<String, Vec<String>>,
     live: Mutex<HashMap<String, Live>>,
     events: broadcast::Sender<DaemonMessage>,
@@ -80,12 +92,14 @@ impl Sessions {
     pub fn new(
         store: Store,
         copies_dir: PathBuf,
+        snapshots: Snapshots,
         agents: BTreeMap<String, Vec<String>>,
         holds: Arc<watch::Sender<usize>>,
     ) -> Arc<Self> {
         Arc::new(Self {
             store: Arc::new(Mutex::new(store)),
             copies_dir,
+            snapshots: Arc::new(snapshots),
             agents,
             live: Mutex::new(HashMap::new()),
             events: broadcast::Sender::new(EVENT_BACKLOG),
@@ -137,21 +151,29 @@ impl Sessions {
         }
         let store = Arc::clone(&self.store);
         let copies_dir = self.copies_dir.clone();
+        let snapshots = Arc::clone(&self.snapshots);
         let (repo, at, name) = (PathBuf::from(&project), base.clone(), agent.clone());
-        let (copy, running, pipes) = blocking(move || {
+        let (copy, first, running, pipes) = blocking(move || {
             let store = lock(&store);
             let copies = Copies::new(&store, copies_dir);
             let copy = copies.create(&repo, &at).map_err(|e| e.to_string())?;
-            let started = command_spec(&command, copy.path.clone())
-                .map_err(|e| e.to_string())
-                .and_then(|spec| {
-                    Processes::new(&store)
-                        .start_piped(&spec)
+            let started = snapshots
+                .start(&copy.id, &copy.path, "start")
+                .map_err(|e| format!("could not take the first snapshot: {e}"))
+                .and_then(|first| {
+                    command_spec(&command, copy.path.clone())
                         .map_err(|e| e.to_string())
+                        .and_then(|spec| {
+                            Processes::new(&store)
+                                .start_piped(&spec)
+                                .map_err(|e| e.to_string())
+                        })
+                        .map(|(running, pipes)| (first, running, pipes))
                 });
             match started {
-                Ok((running, pipes)) => Ok((copy, running, pipes)),
+                Ok((first, running, pipes)) => Ok((copy, first, running, pipes)),
                 Err(error) => {
+                    let _ = snapshots.remove(&copy.id);
                     let _ = copies.remove(&copy.id);
                     Err(format!("could not start {name}: {error}"))
                 }
@@ -180,14 +202,7 @@ impl Sessions {
             Ok(acp_session) if !self.closing.load(Ordering::SeqCst) => acp_session,
             failed => {
                 self.stop_tree(&tree).await;
-                let store = Arc::clone(&self.store);
-                let (copies_dir, id) = (self.copies_dir.clone(), copy.id.clone());
-                let _ = blocking(move || {
-                    Copies::new(&lock(&store), copies_dir)
-                        .remove(&id)
-                        .map_err(|e| e.to_string())
-                })
-                .await;
+                let _ = self.remove_copy(&copy.id).await;
                 return Err(failed
                     .err()
                     .unwrap_or_else(|| "the daemon is stopping".to_owned()));
@@ -199,14 +214,18 @@ impl Sessions {
             project,
             base,
             busy: false,
+            snapshots: vec![snapshot(first)],
         };
         lock(&self.live).insert(
             copy.id,
             Live {
                 info: info.clone(),
+                copy: copy.path,
                 link,
                 acp_session,
                 tree,
+                turns: 0,
+                restored: false,
             },
         );
         let _ = self.events.send(DaemonMessage::SessionStarted {
@@ -218,7 +237,7 @@ impl Sessions {
 
     /// Sends a prompt. The turn runs on its own; its end is announced to every client.
     pub fn prompt(self: &Arc<Self>, session: &str, text: String) -> Result<(), String> {
-        let (link, acp_session) = {
+        let (link, acp_session, copy, turn, restored) = {
             let mut live = lock(&self.live);
             let found = live
                 .get_mut(session)
@@ -227,7 +246,14 @@ impl Sessions {
                 return Err("a turn is already running in this session".to_owned());
             }
             found.info.busy = true;
-            (Arc::clone(&found.link), found.acp_session.clone())
+            found.turns += 1;
+            (
+                Arc::clone(&found.link),
+                found.acp_session.clone(),
+                found.copy.clone(),
+                found.turns,
+                std::mem::take(&mut found.restored),
+            )
         };
         self.emit(session, TranscriptEntry::Prompt { text: text.clone() });
         // A running turn keeps the daemon from stopping when idle (decision 0041).
@@ -236,10 +262,12 @@ impl Sessions {
         let session = session.to_owned();
         tokio::spawn(async move {
             let _hold = hold;
-            let request = PromptRequest::new(
-                acp_session,
-                vec![ContentBlock::Text(TextContent::new(text))],
-            );
+            let mut prompt = Vec::new();
+            if restored {
+                prompt.push(ContentBlock::Text(TextContent::new(RESTORED_NOTE)));
+            }
+            prompt.push(ContentBlock::Text(TextContent::new(text)));
+            let request = PromptRequest::new(acp_session, prompt);
             let outcome = match link.request(ClientRequest::PromptRequest(request)).await {
                 Ok(AgentResponse::PromptResponse(response)) => outcome(response.stop_reason),
                 Ok(_) => TurnOutcome::Failed {
@@ -249,14 +277,100 @@ impl Sessions {
                     reason: error.to_string(),
                 },
             };
-            if let Some(live) = lock(&this.live).get_mut(&session) {
-                live.info.busy = false;
-            }
+            // Snapshotted before the turn is announced as over, so a client never sees a finished
+            // turn without its snapshot. A cancelled or failed turn may still have changed files.
+            let snapshots = Arc::clone(&this.snapshots);
+            let id = session.clone();
+            let taken =
+                blocking(move || snapshots.snapshot(&id, &copy, &format!("turn {turn}"))).await;
+            this.finish(&session, taken.map(|taken| taken.into_iter().collect()));
             let _ = this
                 .events
                 .send(DaemonMessage::TurnEnded { session, outcome });
         });
         Ok(())
+    }
+
+    /// Records snapshots that were taken, tells every client, and ends the session's busy state.
+    fn finish(&self, session: &str, taken: Result<Vec<variations::Snapshot>, String>) {
+        let taken = taken.unwrap_or_else(|error| {
+            eprintln!("daemon: could not snapshot a session: {error}");
+            vec![]
+        });
+        let made: Vec<Snapshot> = taken.into_iter().map(snapshot).collect();
+        if let Some(live) = lock(&self.live).get_mut(session) {
+            live.info.snapshots.extend(made.iter().cloned());
+            live.info.busy = false;
+        }
+        for snapshot in made {
+            let _ = self.events.send(DaemonMessage::Snapshot {
+                session: session.to_owned(),
+                snapshot,
+            });
+        }
+    }
+
+    /// Puts a session's copy back as it was at `target`, one of its snapshots.
+    pub async fn restore(&self, session: &str, target: &str) -> Result<(), String> {
+        let (copy, label) = {
+            let mut live = lock(&self.live);
+            let found = live
+                .get_mut(session)
+                .ok_or_else(|| format!("no session {session}"))?;
+            if found.info.busy {
+                return Err("a turn is running in this session".to_owned());
+            }
+            let label = found
+                .info
+                .snapshots
+                .iter()
+                .find(|snapshot| snapshot.id == target)
+                .map(|snapshot| snapshot.label.clone())
+                .ok_or_else(|| format!("no snapshot {target} in this session"))?;
+            found.info.busy = true;
+            (found.copy.clone(), label)
+        };
+        let snapshots = Arc::clone(&self.snapshots);
+        let (id, to) = (session.to_owned(), target.to_owned());
+        let restored = blocking(move || {
+            snapshots.restore(
+                &id,
+                &copy,
+                &to,
+                &format!("before restoring {label}"),
+                &format!("restored {label}"),
+            )
+        })
+        .await;
+        let error = restored.as_ref().err().cloned();
+        if error.is_none()
+            && let Some(live) = lock(&self.live).get_mut(session)
+        {
+            live.restored = true;
+        }
+        self.finish(session, restored);
+        if let Some(error) = error {
+            return Err(error);
+        }
+        let _ = self.events.send(DaemonMessage::Restored {
+            session: session.to_owned(),
+            snapshot: target.to_owned(),
+        });
+        Ok(())
+    }
+
+    /// Removes a copy and its snapshots.
+    async fn remove_copy(&self, id: &str) -> Result<(), String> {
+        let store = Arc::clone(&self.store);
+        let snapshots = Arc::clone(&self.snapshots);
+        let (copies_dir, id) = (self.copies_dir.clone(), id.to_owned());
+        blocking(move || {
+            snapshots.remove(&id)?;
+            Copies::new(&lock(&store), copies_dir)
+                .remove(&id)
+                .map_err(|e| e.to_string())
+        })
+        .await
     }
 
     /// Asks the agent to end the current turn early. The turn's end is announced as usual.
@@ -279,14 +393,7 @@ impl Sessions {
             .remove(session)
             .ok_or_else(|| format!("no session {session}"))?;
         self.stop_tree(&live.tree).await;
-        let store = Arc::clone(&self.store);
-        let (copies_dir, id) = (self.copies_dir.clone(), session.to_owned());
-        let removed = blocking(move || {
-            Copies::new(&lock(&store), copies_dir)
-                .remove(&id)
-                .map_err(|e| e.to_string())
-        })
-        .await;
+        let removed = self.remove_copy(session).await;
         let _ = self.events.send(DaemonMessage::SessionEnded {
             session: session.to_owned(),
             reason: "discarded".to_owned(),
@@ -410,6 +517,13 @@ async fn observe(tree: Tree) {
         if !running {
             return;
         }
+    }
+}
+
+fn snapshot(taken: variations::Snapshot) -> Snapshot {
+    Snapshot {
+        id: taken.id,
+        label: taken.label,
     }
 }
 

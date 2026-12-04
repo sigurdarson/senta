@@ -65,6 +65,13 @@ pub enum ClientMessage {
     Cancel { request: u32, session: String },
     /// Stops the session's agent and removes its copy, with everything in it.
     Discard { request: u32, session: String },
+    /// Puts a session's copy back as it was at one of its snapshots. The present is snapshotted
+    /// first, so this can be undone too. Refused while a turn runs.
+    Restore {
+        request: u32,
+        session: String,
+        snapshot: String,
+    },
 }
 
 /// Messages the daemon sends to a client.
@@ -103,6 +110,18 @@ pub enum DaemonMessage {
     },
     /// A session is gone: discarded, or its agent exited. Sent to every client.
     SessionEnded { session: String, reason: String },
+    /// A session's copy was snapshotted. Sent to every client.
+    Snapshot { session: String, snapshot: Snapshot },
+    /// A session's copy was put back as it was at `snapshot`. Sent to every client.
+    Restored { session: String, snapshot: String },
+}
+
+/// A snapshot of a session's copy, taken after a turn or around a restore (decision 0044).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub id: String,
+    pub label: String,
 }
 
 /// A running agent session, in its own copy of a project.
@@ -113,8 +132,10 @@ pub struct Session {
     pub agent: String,
     pub project: String,
     pub base: String,
-    /// Whether a turn is running.
+    /// Whether a turn or a restore is running.
     pub busy: bool,
+    /// Its snapshots, oldest first. The first is the copy as the session started.
+    pub snapshots: Vec<Snapshot>,
 }
 
 /// What happened in a session, as the person sees it.
@@ -204,6 +225,7 @@ pub fn typescript() -> String {
         DaemonMessage::decl(&cfg),
         RejectReason::decl(&cfg),
         Session::decl(&cfg),
+        Snapshot::decl(&cfg),
         TranscriptEntry::decl(&cfg),
         ToolStatus::decl(&cfg),
         TurnOutcome::decl(&cfg),

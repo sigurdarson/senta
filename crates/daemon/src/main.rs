@@ -28,7 +28,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, broadcast, mpsc, watch};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
-use variations::{Copies, Processes, Store};
+use variations::{Copies, Processes, Snapshots, Store};
 
 use crate::instance::Claim;
 use crate::sessions::Sessions;
@@ -149,6 +149,20 @@ async fn run() -> Result<(), String> {
     if !recovery.is_empty() {
         eprintln!("daemon: recovered after an earlier run: {recovery:?}");
     }
+    // Snapshots belong to copies; those of a copy that is gone are removed.
+    let snapshots = Snapshots::new(data_dir.join("snapshots"));
+    let copies = store
+        .copies()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|copy| copy.id)
+        .collect();
+    let orphaned = snapshots
+        .retain(&copies)
+        .map_err(|e| format!("could not recover snapshots: {e}"))?;
+    if orphaned > 0 {
+        eprintln!("daemon: removed the snapshots of {orphaned} copies that are gone");
+    }
     timing("recovered", started);
     let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
         .await
@@ -171,6 +185,7 @@ async fn run() -> Result<(), String> {
         sessions: Sessions::new(
             store,
             data_dir.join("copies"),
+            snapshots,
             options.agents,
             Arc::clone(&holds),
         ),
@@ -364,6 +379,19 @@ fn handle(
             if let Err(reason) = shared.sessions.cancel(&session) {
                 fail(request, reason);
             }
+        }
+        ClientMessage::Restore {
+            request,
+            session,
+            snapshot,
+        } => {
+            let sessions = Arc::clone(&shared.sessions);
+            let replies = replies.clone();
+            tokio::spawn(async move {
+                if let Err(reason) = sessions.restore(&session, &snapshot).await {
+                    let _ = replies.send(DaemonMessage::Failed { request, reason });
+                }
+            });
         }
         ClientMessage::Discard { request, session } => {
             let sessions = Arc::clone(&shared.sessions);
