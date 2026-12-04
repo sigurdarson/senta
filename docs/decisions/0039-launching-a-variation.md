@@ -16,11 +16,12 @@ Phase 2's goal is that one action takes a fixture project from nothing to a runn
   - The port is free again.
   - The copy's folder is gone.
   - Neither git nor the daemon's state still records the copy or its processes.
-- **It runs with the other Rust tests** in the full check, so it runs in the push hook and in CI on every platform. Measured on a developer Mac, the six cycles take about 20 seconds, which fits the CI stage budget without raising it.
+- **It runs as its own CI step on every platform, with its own time limits (0026).** It started inside the full check, but on Windows it took 124 seconds, which brought the main check to 97 percent of its limit. In its own step, the main check stays well inside its limit and the exit test gets a limit set from its own measurements. The push hook runs it only when the code or fixtures it covers changed. CI runs it on every pull request.
 
 ## Alternatives rejected
 
-- **A separate CI step for the exit test.** It would keep the push hook faster, but it needs a new budget, and it would not run before a push.
+- **Raising the main check's Windows limit.** Simpler, but every Windows run would stay slow, and the exit test would run on every local push.
+- **Fewer cycles on Windows.** That would fit the old limit, but it would test Windows less than the other platforms, which loosens a check.
 - **Many more cycles per run.** Each run on each platform repeats the cycles, so three per fixture on every change adds up to many over time. Ten or twenty per run, as in finding 0029, would push Windows close to its budget.
 
 ## Revisit when

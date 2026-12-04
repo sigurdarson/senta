@@ -24,10 +24,11 @@
     "rust:format:check": "cargo fmt --all --check",
     "rust:lint": "cargo clippy --workspace --all-targets --locked",
     "rust:build": "cargo build --workspace --locked",
-    "rust:test": "cargo test --workspace --locked",
+    "rust:test": "cargo test --workspace --locked --exclude exit-test",
     "app:build": "pnpm --filter @senta/desktop run build",
     "app:smoke": "pnpm --filter @senta/desktop run smoke",
-    "fixtures": "node tools/fixtures/cli.ts"
+    "fixtures": "node tools/fixtures/cli.ts",
+    "exit-test": "cargo test --locked --package exit-test"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
