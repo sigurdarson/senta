@@ -4,8 +4,11 @@
 //! - `say <text>` streams the text back as two message chunks.
 //! - `write <path> <text>` asks permission to edit the path, and writes the text there if allowed.
 //! - `wait` does nothing until the turn is cancelled.
+//! - `linger` makes it keep running after its input closes, as a stuck agent would, so a test can
+//!   check that it is stopped rather than left to exit on its own.
 //!
-//! Anything else ends the turn with a refusal. It is never shipped to anyone.
+//! Anything else ends the turn with a refusal. It writes its process id to a file in each session's
+//! folder, so tests can see that it was stopped. It is never shipped to anyone.
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -21,15 +24,23 @@ use agents::acp::{
 };
 use serde_json::{Map, Value, json};
 
+const PID_FILE: &str = "fake-agent.pid";
+
 fn main() {
     let mut agent = Agent {
         lines: std::io::stdin().lock().lines(),
         cwd: PathBuf::new(),
         sessions: 0,
         waiting: None,
+        linger: false,
         next_id: 0,
     };
     agent.run();
+    if agent.linger {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    }
 }
 
 struct Agent<L> {
@@ -38,6 +49,8 @@ struct Agent<L> {
     sessions: u32,
     /// A `wait` turn not yet answered: its request id.
     waiting: Option<RequestId>,
+    /// Whether to keep running once input ends.
+    linger: bool,
     next_id: i64,
 }
 
@@ -92,6 +105,8 @@ impl<L: Iterator<Item = std::io::Result<String>>> Agent<L> {
             ),
             ClientRequest::NewSessionRequest(new) => {
                 self.cwd = new.cwd;
+                // Lets a test check that stopping the daemon stopped this process.
+                let _ = std::fs::write(self.cwd.join(PID_FILE), std::process::id().to_string());
                 self.sessions += 1;
                 let session = format!("fake-session-{}", self.sessions);
                 reply(
@@ -137,6 +152,10 @@ impl<L: Iterator<Item = std::io::Result<String>>> Agent<L> {
             "write" => {
                 let (path, contents) = rest.split_once(' ').unwrap_or((rest, ""));
                 self.write(session, Path::new(path), contents);
+                StopReason::EndTurn
+            }
+            "linger" => {
+                self.linger = true;
                 StopReason::EndTurn
             }
             "wait" => {

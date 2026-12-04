@@ -3,14 +3,17 @@
 //! It listens for clients on a local WebSocket and writes one line saying where to connect and with
 //! which token. It outlives the interface that started it (decision 0041): one daemon runs per data
 //! folder, and starting another while it runs prints the running one's line and exits. It stops when
-//! a client asks it to, or once it has had no client for a while, so it never runs on unnoticed.
+//! a client asks it to, or once it has had no client and no agent turn running for a while, so it
+//! never runs on unnoticed. Stopping stops every agent it started.
 
 mod handshake;
 mod instance;
 mod platform;
 mod reports;
+mod sessions;
 mod token;
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -22,16 +25,19 @@ use futures_util::{SinkExt, StreamExt};
 use protocol::{ClientMessage, DaemonMessage, DaemonReady, Token};
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Notify, broadcast, mpsc, watch};
+use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use variations::{Copies, Processes, Store};
 
 use crate::instance::Claim;
+use crate::sessions::Sessions;
 
 /// How long a new connection has to send its hello before it is closed.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// How long the daemon keeps running with no client connected before it stops itself.
+/// How long the daemon keeps running with no client connected and no agent turn running before it
+/// stops itself.
 const IDLE_STOP: Duration = Duration::from_mins(10);
 
 #[tokio::main(flavor = "current_thread")]
@@ -47,12 +53,14 @@ async fn main() -> ExitCode {
 
 /// The command line. `--reports-dir <folder>` is where panic reports go. `--data-dir <folder>` is where
 /// the daemon keeps its state and copies, defaulting to the platform's app-data folder.
-/// `--idle-stop-ms <milliseconds>` replaces the idle period, for tests.
+/// `--idle-stop-ms <milliseconds>` replaces the idle period, for tests. `--agent <name>=<program>`
+/// adds an agent or replaces one, and may be repeated; tests use it for the fake agent.
 #[derive(Debug, PartialEq, Eq)]
 struct Options {
     reports_dir: Option<PathBuf>,
     data_dir: Option<PathBuf>,
     idle_stop: Duration,
+    agents: BTreeMap<String, Vec<String>>,
 }
 
 impl Default for Options {
@@ -61,6 +69,7 @@ impl Default for Options {
             reports_dir: None,
             data_dir: None,
             idle_stop: IDLE_STOP,
+            agents: sessions::default_agents(),
         }
     }
 }
@@ -69,11 +78,20 @@ fn options(mut args: impl Iterator<Item = OsString>) -> Result<Options, String> 
     let mut options = Options::default();
     while let Some(arg) = args.next() {
         let name = arg.to_string_lossy();
-        if name != "--reports-dir" && name != "--data-dir" && name != "--idle-stop-ms" {
+        if !["--reports-dir", "--data-dir", "--idle-stop-ms", "--agent"].contains(&&*name) {
             return Err(format!("unknown argument {name}"));
         }
         let value = args.next().ok_or_else(|| format!("{name} needs a value"))?;
-        if name == "--idle-stop-ms" {
+        if name == "--agent" {
+            let (agent, program) = value
+                .to_str()
+                .and_then(|text| text.split_once('='))
+                .filter(|(agent, program)| !agent.is_empty() && !program.is_empty())
+                .ok_or_else(|| format!("{name} needs <name>=<program>"))?;
+            options
+                .agents
+                .insert(agent.to_owned(), vec![program.to_owned()]);
+        } else if name == "--idle-stop-ms" {
             let ms = value
                 .to_str()
                 .and_then(|text| text.parse().ok())
@@ -147,20 +165,27 @@ async fn run() -> Result<(), String> {
     instance.publish(&ready)?;
     announce(&ready).await?;
 
+    let holds = Arc::new(watch::Sender::new(0));
     let shared = Arc::new(Shared {
         token,
-        clients: watch::Sender::new(0),
+        sessions: Sessions::new(
+            store,
+            data_dir.join("copies"),
+            options.agents,
+            Arc::clone(&holds),
+        ),
+        holds,
         stop: Notify::new(),
     });
     tokio::select! {
         () = accept_connections(listener, Arc::clone(&shared)) => {}
         () = shared.stop.notified() => eprintln!("daemon: stopping, as a client asked"),
-        () = idle(shared.clients.subscribe(), options.idle_stop) => {
-            eprintln!("daemon: stopping, no client for {} ms", options.idle_stop.as_millis());
+        () = idle(shared.holds.subscribe(), options.idle_stop) => {
+            eprintln!("daemon: stopping, idle for {} ms", options.idle_stop.as_millis());
         }
     }
-    // Nothing runs under the daemon yet. When something does, it is stopped here. Dropping the
-    // instance then removes the connection file and frees the folder for the next daemon.
+    shared.sessions.shutdown().await;
+    // Dropping the instance removes the connection file and frees the folder for the next daemon.
     drop(instance);
     Ok(())
 }
@@ -168,35 +193,36 @@ async fn run() -> Result<(), String> {
 /// What every connection shares.
 struct Shared {
     token: Token,
-    /// How many clients are connected and welcomed.
-    clients: watch::Sender<usize>,
+    sessions: Arc<Sessions>,
+    /// How many things keep the daemon from stopping when idle: welcomed clients and running turns.
+    holds: Arc<watch::Sender<usize>>,
     /// Signalled when a client asks the daemon to stop.
     stop: Notify,
 }
 
-/// Counts a welcomed client for as long as it stays connected.
-struct Connected<'a>(&'a watch::Sender<usize>);
+/// Keeps the daemon from stopping when idle, for as long as it exists.
+pub(crate) struct Hold(Arc<watch::Sender<usize>>);
 
-impl<'a> Connected<'a> {
-    fn new(clients: &'a watch::Sender<usize>) -> Self {
-        clients.send_modify(|count| *count += 1);
-        Self(clients)
+impl Hold {
+    pub(crate) fn new(holds: Arc<watch::Sender<usize>>) -> Self {
+        holds.send_modify(|count| *count += 1);
+        Self(holds)
     }
 }
 
-impl Drop for Connected<'_> {
+impl Drop for Hold {
     fn drop(&mut self) {
         self.0.send_modify(|count| *count -= 1);
     }
 }
 
-/// Returns once no client has been connected for `period`. A client connecting restarts the wait.
-async fn idle(mut clients: watch::Receiver<usize>, period: Duration) {
+/// Returns once nothing has held the daemon for `period`. Anything taking a hold restarts the wait.
+async fn idle(mut holds: watch::Receiver<usize>, period: Duration) {
     loop {
-        if clients.wait_for(|count| *count == 0).await.is_err() {
+        if holds.wait_for(|count| *count == 0).await.is_err() {
             return;
         }
-        if tokio::time::timeout(period, clients.wait_for(|count| *count > 0))
+        if tokio::time::timeout(period, holds.wait_for(|count| *count > 0))
             .await
             .is_err()
         {
@@ -252,12 +278,101 @@ async fn serve(stream: TcpStream, shared: Arc<Shared>) {
         let _ = socket.close(None).await;
         return;
     }
-    let _connected = Connected::new(&shared.clients);
-    while let Some(Ok(message)) = socket.next().await {
-        if let Message::Text(text) = message
-            && let Ok(ClientMessage::Stop) = serde_json::from_str(text.as_str())
-        {
-            shared.stop.notify_one();
+    let _hold = Hold::new(Arc::clone(&shared.holds));
+    // Subscribed before the state is read, so no event falls between the two.
+    let mut events = shared.sessions.subscribe();
+    let (replies, mut to_reply) = mpsc::unbounded_channel();
+    if send(&mut socket, &shared.sessions.state()).await.is_err() {
+        return;
+    }
+    loop {
+        let outgoing = tokio::select! {
+            message = socket.next() => {
+                let Some(Ok(message)) = message else { return };
+                if let Message::Text(text) = message
+                    && let Ok(message) = serde_json::from_str(text.as_str())
+                {
+                    handle(&shared, message, &replies);
+                }
+                continue;
+            }
+            event = events.recv() => match event {
+                Ok(event) => event,
+                // A client that fell too far behind is disconnected. It reconnects and is sent the
+                // current state, rather than carrying on with a transcript that has gaps.
+                Err(broadcast::error::RecvError::Lagged(_) | broadcast::error::RecvError::Closed) => {
+                    let _ = socket.close(None).await;
+                    return;
+                }
+            },
+            Some(reply) = to_reply.recv() => reply,
+        };
+        if send(&mut socket, &outgoing).await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn send(
+    socket: &mut WebSocketStream<TcpStream>,
+    message: &DaemonMessage,
+) -> Result<(), String> {
+    let encoded = serde_json::to_string(message).map_err(|e| e.to_string())?;
+    socket
+        .send(Message::text(encoded))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Acts on a message from a welcomed client. Work that takes a while runs on its own, so the
+/// connection keeps being served. A failure is answered to this client only.
+fn handle(
+    shared: &Arc<Shared>,
+    message: ClientMessage,
+    replies: &mpsc::UnboundedSender<DaemonMessage>,
+) {
+    let fail = |request: u32, reason: String| {
+        let _ = replies.send(DaemonMessage::Failed { request, reason });
+    };
+    match message {
+        ClientMessage::Hello { .. } => {}
+        ClientMessage::Stop => shared.stop.notify_one(),
+        ClientMessage::StartSession {
+            request,
+            project,
+            base,
+            agent,
+        } => {
+            let sessions = Arc::clone(&shared.sessions);
+            let replies = replies.clone();
+            tokio::spawn(async move {
+                if let Err(reason) = sessions.start(request, project, base, agent).await {
+                    let _ = replies.send(DaemonMessage::Failed { request, reason });
+                }
+            });
+        }
+        ClientMessage::Prompt {
+            request,
+            session,
+            text,
+        } => {
+            if let Err(reason) = shared.sessions.prompt(&session, text) {
+                fail(request, reason);
+            }
+        }
+        ClientMessage::Cancel { request, session } => {
+            if let Err(reason) = shared.sessions.cancel(&session) {
+                fail(request, reason);
+            }
+        }
+        ClientMessage::Discard { request, session } => {
+            let sessions = Arc::clone(&shared.sessions);
+            let replies = replies.clone();
+            tokio::spawn(async move {
+                if let Err(reason) = sessions.discard(&session).await {
+                    let _ = replies.send(DaemonMessage::Failed { request, reason });
+                }
+            });
         }
     }
 }
@@ -290,8 +405,22 @@ mod tests {
                 reports_dir: Some(PathBuf::from("reports")),
                 data_dir: Some(PathBuf::from("data")),
                 idle_stop: Duration::from_millis(250),
+                agents: sessions::default_agents(),
             }
         );
+    }
+
+    #[test]
+    fn adds_or_replaces_agents() {
+        let parsed = options(args(&["--agent", "fake=/bin/fake", "--agent", "claude=/x"])).unwrap();
+        assert_eq!(
+            parsed.agents.get("fake"),
+            Some(&vec!["/bin/fake".to_owned()])
+        );
+        assert_eq!(parsed.agents.get("claude"), Some(&vec!["/x".to_owned()]));
+        for bad in ["fake", "=/bin/fake", "fake="] {
+            assert!(options(args(&["--agent", bad])).is_err(), "{bad}");
+        }
     }
 
     #[test]
@@ -304,11 +433,11 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn idle_waits_for_a_whole_period_without_clients() {
-        let clients = watch::Sender::new(0_usize);
+        let holds = Arc::new(watch::Sender::new(0_usize));
         let period = Duration::from_secs(60);
-        let idle = tokio::spawn(idle(clients.subscribe(), period));
+        let idle = tokio::spawn(idle(holds.subscribe(), period));
         tokio::time::sleep(period / 2).await;
-        let connected = Connected::new(&clients);
+        let connected = Hold::new(Arc::clone(&holds));
         tokio::time::sleep(period * 2).await;
         assert!(
             !idle.is_finished(),

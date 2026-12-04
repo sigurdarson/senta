@@ -1,8 +1,12 @@
 // Starts the real daemon the way a client will, and proves the generated types match what it sends.
 
 import assert from "node:assert/strict";
-import { spawn, type ChildProcessByStdio } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  execFileSync,
+  spawn,
+  type ChildProcessByStdio,
+} from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -14,6 +18,43 @@ import {
   type DaemonMessage,
   type DaemonReady,
 } from "./index.ts";
+
+const repoRoot = join(import.meta.dirname, "..", "..", "..");
+
+/** Builds the fake agent (decision 0042) and returns where cargo put it, on any platform. */
+function buildFakeAgent(): string {
+  const output = execFileSync(
+    "cargo",
+    [
+      "build",
+      "--quiet",
+      "--locked",
+      "--package",
+      "agents",
+      "--bin",
+      "fake-agent",
+      "--message-format=json",
+    ],
+    { encoding: "utf8" },
+  );
+  for (const line of output.split("\n")) {
+    const message: unknown = line.trim() === "" ? undefined : JSON.parse(line);
+    if (
+      typeof message === "object" &&
+      message !== null &&
+      "executable" in message &&
+      typeof message.executable === "string" &&
+      "target" in message &&
+      typeof message.target === "object" &&
+      message.target !== null &&
+      "name" in message.target &&
+      message.target.name === "fake-agent"
+    ) {
+      return message.executable;
+    }
+  }
+  throw new Error("cargo did not report where it built the fake agent");
+}
 
 // Each daemon's data goes in a temporary folder, removed after the test, never the real one.
 const dataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-"));
@@ -43,6 +84,16 @@ function startDaemon(folder: string, ...extra: string[]) {
     });
   });
   return { child, exited, ready: readReady(child.stdout) };
+}
+
+/** Whether a process exists. Signal 0 only checks, on every platform Node supports. */
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function isRunning(child: {
@@ -107,6 +158,62 @@ function send(socket: WebSocket, message: ClientMessage): void {
   socket.send(JSON.stringify(message));
 }
 
+type Of<T extends DaemonMessage["type"]> = Extract<DaemonMessage, { type: T }>;
+
+function isType<T extends DaemonMessage["type"]>(
+  message: unknown,
+  type: T,
+): message is Of<T> {
+  return (
+    typeof message === "object" &&
+    message !== null &&
+    "type" in message &&
+    message.type === type
+  );
+}
+
+/**
+ * Keeps every message a socket receives, in order. `until` returns the first one not yet read that
+ * has the given type and matches, along with every message read on the way to it.
+ */
+function inbox(socket: WebSocket) {
+  const queue: unknown[] = [];
+  let wake: (() => void) | undefined;
+  socket.addEventListener("message", (event) => {
+    const data: unknown = event.data;
+    queue.push(typeof data === "string" ? JSON.parse(data) : data);
+    wake?.();
+  });
+  return async function until<T extends DaemonMessage["type"]>(
+    type: T,
+    where: (message: Of<T>) => boolean = () => true,
+  ): Promise<{ message: Of<T>; seen: unknown[] }> {
+    const seen: unknown[] = [];
+    for (;;) {
+      const message = queue.shift();
+      if (message === undefined) {
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+        });
+        continue;
+      }
+      seen.push(message);
+      if (isType(message, type) && where(message)) {
+        return { message, seen };
+      }
+    }
+  };
+}
+
+/** The transcript entries among `seen`, for one session. */
+function entries(seen: unknown[], session: string) {
+  return seen.flatMap((message) =>
+    isType(message, "transcript") && message.session === session
+      ? [message.entry]
+      : [],
+  );
+}
+
 /** Connects and is welcomed, as every client does first. */
 async function welcomed(at: DaemonReady): Promise<WebSocket> {
   const socket = await connect(at.port);
@@ -126,7 +233,7 @@ async function welcomed(at: DaemonReady): Promise<WebSocket> {
   return socket;
 }
 
-const daemon = startDaemon(dataDir);
+const daemon = startDaemon(dataDir, "--agent", `fake=${buildFakeAgent()}`);
 const connectionFile = join(dataDir, "daemon.json");
 let ready: DaemonReady | undefined;
 
@@ -197,14 +304,146 @@ await test(
 );
 
 await test(
-  "a stop from a welcomed client stops the daemon and removes its connection file",
+  "an agent session streams its turns, follows the permission rule, and can be cancelled",
+  { timeout: 120_000 },
+  async () => {
+    assert.ok(ready !== undefined);
+    const socket = await connect(ready.port);
+    const until = inbox(socket);
+    send(socket, {
+      type: "hello",
+      token: ready.token,
+      protocolVersion: PROTOCOL_VERSION,
+    });
+    await until("welcome");
+    const state = (await until("state")).message;
+    assert.ok(state.agents.includes("fake") && state.agents.includes("claude"));
+
+    send(socket, {
+      type: "startSession",
+      request: 1,
+      project: repoRoot,
+      base: "HEAD",
+      agent: "nobody",
+    });
+    assert.match(
+      (await until("failed", (m) => m.request === 1)).message.reason,
+      /no agent named nobody/,
+    );
+
+    send(socket, {
+      type: "startSession",
+      request: 2,
+      project: repoRoot,
+      base: "HEAD",
+      agent: "fake",
+    });
+    const { session } = (await until("sessionStarted", (m) => m.request === 2))
+      .message;
+    assert.equal(session.agent, "fake");
+    const id = session.id;
+    const turn = async (request: number, text: string) => {
+      send(socket, { type: "prompt", request, session: id, text });
+      const { message, seen } = await until(
+        "turnEnded",
+        (m) => m.session === id,
+      );
+      return { outcome: message.outcome, entries: entries(seen, id) };
+    };
+
+    const said = await turn(3, "say hello round trip");
+    assert.deepEqual(said.outcome, { type: "completed" });
+    assert.deepEqual(said.entries[0], {
+      type: "prompt",
+      text: "say hello round trip",
+    });
+    const text = said.entries
+      .flatMap((entry) => (entry.type === "agentText" ? [entry.text] : []))
+      .join("");
+    assert.equal(text, "hello round trip");
+
+    const inside = await turn(4, "write senta-round-trip.txt inside");
+    assert.ok(
+      inside.entries.some(
+        (entry) => entry.type === "permission" && entry.allowed,
+      ),
+      "a write inside the copy is allowed",
+    );
+    const outside = await turn(5, "write ../senta-round-trip.txt outside");
+    assert.ok(
+      outside.entries.some(
+        (entry) => entry.type === "permission" && !entry.allowed,
+      ),
+      "a write outside the copy is denied",
+    );
+    assert.ok(!existsSync(join(dataDir, "copies", "senta-round-trip.txt")));
+
+    send(socket, { type: "prompt", request: 6, session: id, text: "wait" });
+    send(socket, { type: "prompt", request: 7, session: id, text: "say no" });
+    assert.match(
+      (await until("failed", (m) => m.request === 7)).message.reason,
+      /already running/,
+    );
+    send(socket, { type: "cancel", request: 8, session: id });
+    assert.deepEqual(
+      (await until("turnEnded", (m) => m.session === id)).message.outcome,
+      { type: "cancelled" },
+    );
+
+    send(socket, { type: "discard", request: 9, session: id });
+    assert.equal(
+      (await until("sessionEnded", (m) => m.session === id)).message.reason,
+      "discarded",
+    );
+    assert.ok(!existsSync(join(dataDir, "copies", id)), "its copy is removed");
+    socket.close();
+    await closed(socket);
+  },
+);
+
+await test(
+  "a stop from a welcomed client stops the daemon and its agents, and removes its connection file",
   { timeout: 10_000 },
   async () => {
     assert.ok(ready !== undefined);
-    const socket = await welcomed(ready);
+    const socket = await connect(ready.port);
+    const until = inbox(socket);
+    send(socket, {
+      type: "hello",
+      token: ready.token,
+      protocolVersion: PROTOCOL_VERSION,
+    });
+    send(socket, {
+      type: "startSession",
+      request: 10,
+      project: repoRoot,
+      base: "HEAD",
+      agent: "fake",
+    });
+    const { session } = (await until("sessionStarted")).message;
+    const pid = Number(
+      readFileSync(
+        join(dataDir, "copies", session.id, "fake-agent.pid"),
+        "utf8",
+      ),
+    );
+    assert.ok(isAlive(pid), "the agent runs");
+    // It will no longer exit when its input closes, so only the daemon stopping it ends it.
+    send(socket, {
+      type: "prompt",
+      request: 11,
+      session: session.id,
+      text: "linger",
+    });
+    await until("turnEnded");
     send(socket, { type: "stop" });
     assert.equal(await daemon.exited, 0);
     assert.ok(!existsSync(connectionFile));
+    const leaked = isAlive(pid);
+    if (leaked) {
+      process.kill(pid);
+    }
+    assert.ok(!leaked, "stopping the daemon stopped its agent");
   },
 );
 
