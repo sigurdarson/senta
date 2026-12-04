@@ -1,0 +1,28 @@
+//! The isolated working copies the daemon owns, the recipe that says how to prepare and run a project
+//! in them, the process trees it runs, and the state that records them (decisions 0033 to 0035).
+//!
+//! Every copy is recorded before it is made and before it is removed, so a crash at any point leaves
+//! enough in the database to finish or undo the work on the next start. Nothing is left behind.
+
+mod address;
+mod copies;
+mod env;
+mod git;
+mod id;
+mod platform;
+mod processes;
+mod recipe;
+mod resources;
+mod store;
+#[cfg(test)]
+mod testing;
+mod variation;
+
+pub use address::{LISTEN_HOST, NotReady, free_port, hostname, url, wait_until_ready};
+pub use copies::{Copies, CopyError, Recovery};
+pub use env::{EnvCopy, EnvError, copy_env};
+pub use processes::{ProcessError, Processes, Running, Spec, Stopped};
+pub use recipe::{Framework, PORT_PLACEHOLDER, RECIPE_FILE, Recipe, RecipeError, Service};
+pub use resources::{Machine, ResourceError, estimate, tree_memory};
+pub use store::{CopyRecord, CopyState, ProcessRecord, Store, StoreError};
+pub use variation::{LaunchError, Limits, Teardown, Timings, Variation, launch, teardown};

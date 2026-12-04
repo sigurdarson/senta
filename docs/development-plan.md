@@ -72,7 +72,7 @@ These are settled unless a decision record says otherwise.
 
 Each phase ends with exit criteria. Do not start a phase until the previous one meets them.
 
-**Current phase: Phase 2, environments and variations.** Phase 0 met its exit criteria on 2026-12-02, and Phase 1 on 2026-12-03.
+**Current phase: Phase 3, agent sessions.** Phase 0 met its exit criteria on 2026-12-02, Phase 1 on 2026-12-03, and Phase 2 on 2026-12-04.
 
 ### Phase 0: Foundation
 
@@ -107,6 +107,8 @@ Each phase ends with exit criteria. Do not start a phase until the previous one 
 **Exit:** each spike has a written finding and a go, change, or stop decision.
 
 ### Phase 2: Environments and variations
+
+**Status:** complete, 2026-12-04. The decisions are in records 0033 to 0039. Each variation is reached by its own hostname without a proxy for now (0037). Two things are left for later phases: output from development servers is discarded until Phase 3's transcripts can redact it, and what to do when the machine has no room comes with Phases 4 and 5.
 
 **Goal:** one action takes a fixture project from nothing to a running variation.
 
@@ -225,4 +227,3 @@ Each phase ends with exit criteria. Do not start a phase until the previous one 
 - Whether every teammate's local copy can show the same data, or whether shared data is needed.
 - How far the element identity layer can go beyond the first supported framework.
 - Whether to charge for cloud environments, and how.
-- The name.

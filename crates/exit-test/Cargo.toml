@@ -1,0 +1,16 @@
+[package]
+name = "exit-test"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# Phase 2's exit test, kept in its own crate so it runs as its own CI step with its own time limits
+# (decisions 0026 and 0039), rather than inside the main check.
+
+[dev-dependencies]
+variations.workspace = true
+
+[lints]
+workspace = true
