@@ -1,6 +1,6 @@
 # 0022 Protocol transport, format, and generated types
 
-Status: accepted, 2026-12-01
+Status: accepted, 2026-12-01. How the daemon is started and found is replaced by 0041.
 
 ## Context
 
