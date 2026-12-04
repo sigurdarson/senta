@@ -3,8 +3,11 @@
 //! Each tree is contained by the platform: a process group on macOS and Linux, a job object on
 //! Windows. A group does not hold a descendant that detaches into its own group or session, so the
 //! daemon also records every descendant it sees and stops any that outlive their group (finding 0029).
-//! Every tree is recorded in the store while it runs, so a tree left by a crashed daemon is stopped
-//! on the next start.
+//! Every process in a tree also carries a marker in its environment, which children inherit even
+//! when they detach. After a stop, any process still carrying the tree's marker is stopped too: this
+//! catches helpers started during shutdown that leave the group and are orphaned before they could
+//! be seen, such as the telemetry uploader Next.js starts. Every tree is recorded in the store while
+//! it runs, so a tree left by a crashed daemon is stopped on the next start.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -93,6 +96,33 @@ pub struct Stopped {
     pub exit: Option<std::process::ExitStatus>,
 }
 
+/// The environment variable that marks every process of a tree with the tree's id.
+const MARKER: &str = "SENTA_PROCESS_TREE";
+
+/// Processes whose environment carries `id` as the tree marker. Only the marker is compared; no
+/// other value from any process's environment is kept or shown.
+fn marked_processes(id: &str) -> Vec<u32> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let Ok(mut system) = System::new() else {
+        return vec![];
+    };
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_environ(UpdateKind::Always),
+    );
+    let wanted = format!("{MARKER}={id}");
+    let me = std::process::id();
+    system
+        .processes()
+        .iter()
+        .filter(|(pid, process)| {
+            pid.as_u32() != me && process.environ().iter().any(|entry| *entry == *wanted)
+        })
+        .map(|(pid, _)| pid.as_u32())
+        .collect()
+}
+
 pub struct Processes<'a> {
     store: &'a Store,
 }
@@ -111,16 +141,18 @@ impl<'a> Processes<'a> {
     /// # Errors
     /// If the process cannot be started or recorded. A tree that started is stopped again.
     pub fn start(&self, spec: &Spec) -> Result<Running, ProcessError> {
+        let id = new_id()?;
         let mut command = CommandWrap::with_new(&spec.program, |command| {
             command.args(&spec.args).current_dir(&spec.dir);
             for (key, value) in &spec.env {
                 command.env(key, value);
             }
+            command.env(MARKER, &id);
         });
         platform::contain(&mut command);
         let child = command.spawn().map_err(ProcessError::Start)?;
         let mut running = Running {
-            id: new_id()?,
+            id,
             child,
             seen: BTreeSet::new(),
         };
@@ -169,6 +201,14 @@ impl<'a> Processes<'a> {
             .collect();
         for pid in &alive {
             platform::kill(*pid);
+        }
+        // A helper started during shutdown may have left the group and been orphaned before it was
+        // ever seen; its inherited marker still identifies it.
+        for pid in marked_processes(&running.id) {
+            if !alive.contains(&pid) {
+                platform::kill(pid);
+                alive.push(pid);
+            }
         }
         stopped.escaped.clone_from(&alive);
         while !alive.is_empty() && Instant::now() < deadline {
@@ -269,6 +309,13 @@ mod tests {
                 platform::detach(&mut command);
                 Some(command.spawn().unwrap())
             }
+            "orphan" => {
+                // Starts a detached child and exits at once, as a shutdown helper's parent does.
+                let mut command = helper_command("sleep", &pids);
+                platform::detach(&mut command);
+                drop(command.spawn().unwrap());
+                std::process::exit(0);
+            }
             _ => None,
         };
         std::thread::sleep(Duration::from_secs(30));
@@ -347,6 +394,28 @@ mod tests {
         let stopped = processes.stop(running, Duration::from_secs(5)).unwrap();
         assert_eq!(stopped.survivors, Vec::<u32>::new());
         assert_all_gone(&tree);
+    }
+
+    #[test]
+    fn stopping_also_ends_a_helper_orphaned_before_it_was_seen() {
+        let (dir, store) = setup("process-orphan");
+        let pids = dir.path().join("pids");
+        let processes = Processes::new(&store);
+        let mut running = processes.start(&spec("orphan", &pids)).unwrap();
+        let both = wait_for_pids(&pids, 2);
+        assert_eq!(
+            both.len(),
+            2,
+            "the helper and its detached child both started"
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !running.has_exited() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // No observe(): the child was orphaned before anything could see it.
+        let stopped = processes.stop(running, Duration::from_secs(5)).unwrap();
+        assert_eq!(stopped.survivors, Vec::<u32>::new());
+        assert_all_gone(&both);
     }
 
     #[test]

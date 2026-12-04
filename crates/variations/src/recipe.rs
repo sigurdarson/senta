@@ -33,6 +33,8 @@ pub struct Service {
     pub dir: PathBuf,
     /// The page that answers once the service is ready.
     pub ready_path: String,
+    /// Environment values the service always needs, set by the tool, never secrets.
+    pub env: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,6 +155,7 @@ impl Recipe {
                         command: service.command,
                         dir: service.dir.unwrap_or_else(|| PathBuf::from(".")),
                         ready_path: service.ready_path.unwrap_or_else(|| "/".into()),
+                        env: Vec::new(),
                     };
                     (name, service)
                 })
@@ -184,7 +187,13 @@ impl Recipe {
             .services
             .get(name)
             .ok_or_else(|| RecipeError::NoSuchService(name.to_owned()))?;
-        spec(&service.command, project.join(&service.dir), Some(port))
+        let mut spec = spec(&service.command, project.join(&service.dir), Some(port))?;
+        spec.env = service
+            .env
+            .iter()
+            .map(|(key, value)| (key.into(), value.into()))
+            .collect();
+        Ok(spec)
     }
 }
 
@@ -280,10 +289,17 @@ fn default_services(framework: Framework) -> BTreeMap<String, Service> {
             PORT_PLACEHOLDER,
         ],
     };
+    // Many variations run at once, so Next.js is asked not to send usage data from each of them.
+    // That also stops it starting a detached uploader when it shuts down (decision 0034).
+    let env = match framework {
+        Framework::Vite => vec![],
+        Framework::NextJs => vec![("NEXT_TELEMETRY_DISABLED".to_owned(), "1".to_owned())],
+    };
     let service = Service {
         command: words.iter().map(|word| (*word).to_owned()).collect(),
         dir: PathBuf::from("."),
         ready_path: "/".into(),
+        env,
     };
     BTreeMap::from([("web".to_owned(), service)])
 }
@@ -359,6 +375,11 @@ mod tests {
         assert_eq!(
             recipe.services["web"].command[1],
             "node_modules/next/dist/bin/next"
+        );
+        let spec = recipe.service_spec("web", &fixture("next-app"), 1).unwrap();
+        assert!(
+            spec.env
+                .contains(&("NEXT_TELEMETRY_DISABLED".into(), "1".into()))
         );
     }
 
