@@ -1,7 +1,12 @@
 // What the page shows, made from the daemon's messages alone. The page holds no state of its own
 // (decision 0001): everything here can be rebuilt by connecting again.
 
-import type { DaemonMessage, Session } from "@senta/protocol";
+import type {
+  DaemonMessage,
+  Session,
+  TranscriptEntry,
+  TurnOutcome,
+} from "@senta/protocol";
 
 export type Connection =
   | { readonly state: "connecting" }
@@ -17,6 +22,15 @@ export interface View {
     readonly request: number;
     readonly reason: string;
   }[];
+  /**
+   * Each session's transcript as far as it is known, by place. A place is empty until its entry
+   * arrives, live or with the history.
+   */
+  readonly transcripts: Readonly<
+    Record<string, readonly (TranscriptEntry | undefined)[]>
+  >;
+  /** How each session's latest turn ended. */
+  readonly outcomes: Readonly<Record<string, TurnOutcome>>;
 }
 
 /** How many problems are kept for showing; older ones are dropped. */
@@ -27,7 +41,31 @@ export const initial: View = {
   agents: [],
   sessions: [],
   problems: [],
+  transcripts: {},
+  outcomes: {},
 };
+
+/** The view with entries placed in a session's transcript, keeping any already there. */
+function place(
+  view: View,
+  session: string,
+  entries: readonly (readonly [number, TranscriptEntry])[],
+): View {
+  const known = [...(view.transcripts[session] ?? [])];
+  for (const [index, entry] of entries) {
+    known[index] ??= entry;
+  }
+  return { ...view, transcripts: { ...view.transcripts, [session]: known } };
+}
+
+function without<T>(
+  record: Readonly<Record<string, T>>,
+  key: string,
+): Record<string, T> {
+  return Object.fromEntries(
+    Object.entries(record).filter(([name]) => name !== key),
+  );
+}
 
 function update(
   view: View,
@@ -77,25 +115,41 @@ export function apply(view: View, message: DaemonMessage): View {
       return {
         ...view,
         sessions: view.sessions.filter((s) => s.id !== message.session),
+        transcripts: without(view.transcripts, message.session),
+        outcomes: without(view.outcomes, message.session),
       };
     case "snapshot":
       return update(view, message.session, (session) => ({
         ...session,
         snapshots: [...session.snapshots, message.snapshot],
       }));
-    case "transcript":
+    case "transcript": {
+      const placed = place(view, message.session, [
+        [message.index, message.entry],
+      ]);
       // A prompt starts a turn, whoever sent it.
       return message.entry.type === "prompt"
-        ? update(view, message.session, (session) => ({
+        ? update(placed, message.session, (session) => ({
             ...session,
             busy: true,
           }))
-        : view;
+        : placed;
+    }
+    case "history":
+      return place(
+        view,
+        message.session,
+        message.entries.map((entry, index) => [index, entry] as const),
+      );
     case "turnEnded":
-      return update(view, message.session, (session) => ({
-        ...session,
-        busy: false,
-      }));
+      return update(
+        {
+          ...view,
+          outcomes: { ...view.outcomes, [message.session]: message.outcome },
+        },
+        message.session,
+        (session) => ({ ...session, busy: false }),
+      );
     case "failed":
       return {
         ...view,
@@ -105,7 +159,6 @@ export function apply(view: View, message: DaemonMessage): View {
         ].slice(-PROBLEMS_KEPT),
       };
     case "restored":
-    case "history":
       return view;
   }
 }

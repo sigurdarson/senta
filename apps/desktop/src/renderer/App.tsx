@@ -1,13 +1,18 @@
-// The early interface (Phase 3): the sessions the daemon runs, and a way to start and discard them.
+// The early interface (Phase 3): the sessions the daemon runs, a way to start and discard them, and
+// the chosen session's transcript, prompt and snapshots.
 
 import { useState, useSyncExternalStore, type SubmitEvent } from "react";
 import type { Session } from "@senta/protocol";
 import type { Bridge } from "../bridge.ts";
 import type { Client } from "./client.ts";
+import { SessionDetail } from "./SessionDetail.tsx";
 import type { Connection } from "./view.ts";
 
 export function App({ client, api }: { client: Client; api: Bridge }) {
   const view = useSyncExternalStore(client.subscribe, client.getSnapshot);
+  // Which session is shown is the page's own concern, not state worth keeping (decision 0001).
+  const [selected, setSelected] = useState<string | undefined>(undefined);
+  const current = view.sessions.find((session) => session.id === selected);
   return (
     <main>
       <header>
@@ -16,8 +21,30 @@ export function App({ client, api }: { client: Client; api: Bridge }) {
       </header>
       {view.connection.state === "connected" && (
         <>
-          <NewSession client={client} api={api} agents={view.agents} />
-          <Sessions client={client} sessions={view.sessions} />
+          <div className="layout">
+            <div>
+              <NewSession client={client} api={api} agents={view.agents} />
+              <Sessions
+                client={client}
+                sessions={view.sessions}
+                selected={selected}
+                onSelect={setSelected}
+              />
+            </div>
+            {current === undefined ? (
+              <p className="empty pane">
+                Choose a session to see its transcript.
+              </p>
+            ) : (
+              <SessionDetail
+                key={current.id}
+                client={client}
+                session={current}
+                transcript={view.transcripts[current.id]}
+                outcome={view.outcomes[current.id]}
+              />
+            )}
+          </div>
           {view.problems.length > 0 && (
             <section className="problems" aria-label="Problems">
               {view.problems.map((problem) => (
@@ -136,9 +163,13 @@ function NewSession({
 function Sessions({
   client,
   sessions,
+  selected,
+  onSelect,
 }: {
   client: Client;
   sessions: readonly Session[];
+  selected: string | undefined;
+  onSelect: (session: string) => void;
 }) {
   return (
     <section aria-label="Sessions">
@@ -148,7 +179,15 @@ function Sessions({
       ) : (
         <ul className="sessions">
           {sessions.map((session) => (
-            <SessionRow key={session.id} client={client} session={session} />
+            <SessionRow
+              key={session.id}
+              client={client}
+              session={session}
+              chosen={session.id === selected}
+              onSelect={() => {
+                onSelect(session.id);
+              }}
+            />
           ))}
         </ul>
       )}
@@ -163,24 +202,34 @@ function state(session: Session): string {
   return session.active ? "ready" : "stopped";
 }
 
-function SessionRow({ client, session }: { client: Client; session: Session }) {
+function SessionRow({
+  client,
+  session,
+  chosen,
+  onSelect,
+}: {
+  client: Client;
+  session: Session;
+  chosen: boolean;
+  onSelect: () => void;
+}) {
   // Discarding removes the session's copy and all its work, so it takes a second click.
   const [confirming, setConfirming] = useState(false);
   const turns = session.snapshots.length - 1;
   return (
-    <li className="session">
-      <div>
-        <p className="title">
+    <li className={chosen ? "session chosen" : "session"}>
+      <button className="pick" onClick={onSelect} aria-pressed={chosen}>
+        <span className="title">
           <span className={`state ${state(session)}`}>{state(session)}</span>{" "}
           {session.agent} on {session.project}
-        </p>
-        <p className="detail">
+        </span>
+        <span className="detail">
           from {session.base} · {turns} snapshot{turns === 1 ? "" : "s"} after
           the start
           {session.forkedFrom !== null &&
             ` · forked from ${session.forkedFrom}`}
-        </p>
-      </div>
+        </span>
+      </button>
       {confirming ? (
         <span className="row">
           <button
