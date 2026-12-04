@@ -7,7 +7,8 @@
 //! - `linger` makes it keep running after its input closes, as a stuck agent would, so a test can
 //!   check that it is stopped rather than left to exit on its own.
 //!
-//! Anything else ends the turn with a refusal. It writes its process id to a file in each session's
+//! The last text of a prompt is the command; anything before it, such as a note from the daemon,
+//! is ignored. Anything else ends the turn with a refusal. It writes its process id to a file in each session's
 //! folder, so tests can see that it was stopped. It is never shipped to anyone.
 
 use std::io::{BufRead, Write};
@@ -126,6 +127,7 @@ impl<L: Iterator<Item = std::io::Result<String>>> Agent<L> {
         let text = prompt
             .prompt
             .iter()
+            .rev()
             .find_map(|block| match block {
                 ContentBlock::Text(text) => Some(text.text.clone()),
                 _ => None,
