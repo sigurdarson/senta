@@ -225,4 +225,3 @@ Each phase ends with exit criteria. Do not start a phase until the previous one 
 - Whether every teammate's local copy can show the same data, or whether shared data is needed.
 - How far the element identity layer can go beyond the first supported framework.
 - Whether to charge for cloud environments, and how.
-- The name.

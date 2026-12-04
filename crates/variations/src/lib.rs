@@ -1,5 +1,5 @@
-//! The isolated working copies the daemon owns, the process trees it runs in them, and the state that
-//! records both (decisions 0033 and 0034).
+//! The isolated working copies the daemon owns, the recipe that says how to prepare and run a project
+//! in them, the process trees it runs, and the state that records them (decisions 0033 to 0035).
 //!
 //! Every copy is recorded before it is made and before it is removed, so a crash at any point leaves
 //! enough in the database to finish or undo the work on the next start. Nothing is left behind.
@@ -9,10 +9,12 @@ mod git;
 mod id;
 mod platform;
 mod processes;
+mod recipe;
 mod store;
 #[cfg(test)]
 mod testing;
 
 pub use copies::{Copies, CopyError, Recovery};
 pub use processes::{ProcessError, Processes, Running, Spec, Stopped};
+pub use recipe::{Framework, PORT_PLACEHOLDER, RECIPE_FILE, Recipe, RecipeError, Service};
 pub use store::{CopyRecord, CopyState, ProcessRecord, Store, StoreError};
