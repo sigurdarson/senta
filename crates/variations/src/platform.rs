@@ -242,7 +242,8 @@ pub fn shim_target(text: &str) -> Option<String> {
 }
 
 /// Makes a file readable and writable by its owner only, for files that may hold secrets. On
-/// Windows, files in the user's own app-data folder are already private to that user.
+/// Windows, files in the user's own app-data folder are already private to that user, so it only
+/// checks the file is there, as setting permissions does elsewhere.
 pub fn restrict_to_owner(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
@@ -251,8 +252,22 @@ pub fn restrict_to_owner(path: &std::path::Path) -> std::io::Result<()> {
     }
     #[cfg(windows)]
     {
-        let _ = path;
-        Ok(())
+        std::fs::metadata(path).map(drop)
+    }
+}
+
+/// For tests: whether a process ended because it was killed outright, rather than asked to stop. On
+/// Windows every stop is outright.
+#[cfg(test)]
+pub fn was_killed_outright(status: std::process::ExitStatus) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::process::ExitStatusExt::signal(&status)
+            == Some(rustix::process::Signal::KILL.as_raw())
+    }
+    #[cfg(windows)]
+    {
+        !status.success()
     }
 }
 

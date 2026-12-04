@@ -89,6 +89,8 @@ pub struct Stopped {
     pub escaped: Vec<u32>,
     /// Processes still alive afterwards. Must be empty; anything here is a leak to report.
     pub survivors: Vec<u32>,
+    /// How the tree's first process ended, if that could be read.
+    pub exit: Option<std::process::ExitStatus>,
 }
 
 pub struct Processes<'a> {
@@ -136,7 +138,8 @@ impl<'a> Processes<'a> {
     }
 
     /// Stops the whole tree: asks it to stop, waits up to `grace`, then kills it, then stops any
-    /// descendant that escaped the group. The tree is forgotten afterwards.
+    /// descendant that escaped the group. With no grace it is killed without being asked. The tree
+    /// is forgotten afterwards.
     ///
     /// # Errors
     /// If the record cannot be removed from the store. The tree is stopped regardless.
@@ -144,7 +147,9 @@ impl<'a> Processes<'a> {
         running.observe();
         let mut stopped = Stopped::default();
         let grace = platform::grace(grace);
-        let asked = platform::request_stop(running.child.as_ref());
+        // No grace means kill at once. Asking first would let a quick process exit on its own,
+        // and the outcome would depend on timing.
+        let asked = !grace.is_zero() && platform::request_stop(running.child.as_ref());
         let deadline = Instant::now() + grace;
         while asked && !running.has_exited() && Instant::now() < deadline {
             std::thread::sleep(POLL);
@@ -153,7 +158,7 @@ impl<'a> Processes<'a> {
             stopped.forced = true;
             let _ = running.child.kill();
         }
-        let _ = running.child.wait();
+        stopped.exit = running.child.wait().ok();
         // A detached descendant outlives its group; the recorded ids catch it.
         let deadline = Instant::now() + AFTER_KILL;
         let mut alive: Vec<u32> = running
@@ -354,6 +359,12 @@ mod tests {
 
         let stopped = processes.stop(running, Duration::ZERO).unwrap();
         assert!(stopped.forced);
+        // Killed outright, never asked first: asking would let it end on its own, depending on timing.
+        assert!(
+            stopped.exit.is_some_and(platform::was_killed_outright),
+            "ended with {:?}",
+            stopped.exit
+        );
         assert_eq!(stopped.survivors, Vec::<u32>::new());
         assert_all_gone(&tree);
     }
