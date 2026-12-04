@@ -1,6 +1,6 @@
 # 0043 Agent sessions in the daemon
 
-Status: accepted, 2026-12-04
+Status: accepted, 2026-12-04. Transcripts are now kept, redacted, as 0045 describes.
 
 ## Context
 

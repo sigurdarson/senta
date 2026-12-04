@@ -20,6 +20,7 @@ import {
 } from "./index.ts";
 
 const repoRoot = join(import.meta.dirname, "..", "..", "..");
+const SECRET = "sk-round-trip-0123456789abcdef";
 
 /** Builds the fake agent (decision 0042) and returns where cargo put it, on any platform. */
 function buildFakeAgent(): string {
@@ -75,7 +76,11 @@ function startDaemon(folder: string, ...extra: string[]) {
       folder,
       ...extra,
     ],
-    { stdio: ["ignore", "pipe", "inherit"] },
+    {
+      stdio: ["ignore", "pipe", "inherit"],
+      // A secret the daemon must never show or store (decision 0045).
+      env: { ...process.env, SENTA_ROUND_TRIP_API_KEY: SECRET },
+    },
   );
   started.push(child);
   const exited = new Promise<number | null>((resolve) => {
@@ -347,6 +352,15 @@ await test(
     );
     const id = session.id;
     const copy = join(dataDir, "copies", id);
+    const indexes: number[] = [];
+    socket.addEventListener("message", (event) => {
+      const data: unknown = event.data;
+      const message: unknown =
+        typeof data === "string" ? JSON.parse(data) : data;
+      if (isType(message, "transcript") && message.session === id) {
+        indexes.push(message.index);
+      }
+    });
     const turn = async (request: number, text: string) => {
       send(socket, { type: "prompt", request, session: id, text });
       const { message, seen } = await until(
@@ -374,6 +388,19 @@ await test(
       .join("");
     assert.equal(text, "hello round trip");
 
+    const leaky = await turn(30, `say the key is ${SECRET}`);
+    assert.deepEqual(leaky.entries[0], {
+      type: "prompt",
+      text: "say the key is [redacted]",
+    });
+    assert.equal(
+      leaky.entries
+        .flatMap((entry) => (entry.type === "agentText" ? [entry.text] : []))
+        .join(""),
+      "the key is [redacted]",
+      "a secret split across streamed parts is still redacted",
+    );
+
     const inside = await turn(4, "write senta-round-trip.txt inside");
     assert.ok(
       inside.entries.some(
@@ -383,7 +410,7 @@ await test(
     );
     assert.deepEqual(
       inside.snapshots.map((snapshot) => snapshot.label),
-      ["turn 2"],
+      ["turn 3"],
     );
     assert.ok(existsSync(join(copy, "senta-round-trip.txt")));
     const outside = await turn(5, "write ../senta-round-trip.txt outside");
@@ -426,6 +453,20 @@ await test(
       (await until("failed", (m) => m.request === 21)).message.reason,
       /no snapshot/,
     );
+
+    send(socket, { type: "history", request: 31, session: id });
+    const history = (await until("history", (m) => m.request === 31)).message;
+    assert.deepEqual(
+      indexes,
+      history.entries.map((_, index) => index),
+      "live entries are numbered by their place in the history",
+    );
+    assert.ok(!JSON.stringify(history.entries).includes(SECRET));
+    const stored = readFileSync(
+      join(dataDir, "transcripts", `${id}.jsonl`),
+      "utf8",
+    );
+    assert.ok(stored.includes("[redacted]") && !stored.includes(SECRET));
 
     send(socket, { type: "prompt", request: 6, session: id, text: "wait" });
     send(socket, { type: "prompt", request: 7, session: id, text: "say no" });
