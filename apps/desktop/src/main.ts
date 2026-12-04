@@ -285,6 +285,9 @@ async function main(): Promise<void> {
         `smoke test: startup phases: ${phases.map(([name, ms]) => `${name} ${String(ms)} ms`).join(", ")}`,
       );
       console.log(`smoke test: memory by process: ${describeMemory()}`);
+      console.log(
+        `smoke test: connection steps: address ${String(status.steps.address)} ms, socket open ${String(status.steps.open)} ms, welcome ${String(status.steps.welcome)} ms`,
+      );
       // smoke.ts reads this line from each launch and checks the median against the budgets.
       console.log(`${SMOKE_RESULT_PREFIX}${JSON.stringify(measured)}`);
       void finish(0);

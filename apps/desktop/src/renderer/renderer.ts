@@ -29,10 +29,14 @@ function welcomeVersion(data: unknown): string | undefined {
 }
 
 async function connect(api: Bridge): Promise<ConnectionStatus> {
+  const started = performance.now();
+  const since = (): number => Math.round(performance.now() - started);
   const daemon = await api.daemon();
+  const steps = { address: since(), open: 0, welcome: 0 };
   const socket = new WebSocket(`ws://127.0.0.1:${String(daemon.port)}`);
   return new Promise((resolve) => {
     socket.addEventListener("open", () => {
+      steps.open = since();
       const hello: ClientMessage = {
         type: "hello",
         token: daemon.token,
@@ -44,11 +48,12 @@ async function connect(api: Bridge): Promise<ConnectionStatus> {
       "message",
       (event) => {
         const data: unknown = event.data;
+        steps.welcome = since();
         const version = welcomeVersion(data);
         resolve(
           version === undefined
             ? { state: "failed", reason: `unexpected reply: ${String(data)}` }
-            : { state: "connected", daemonVersion: version },
+            : { state: "connected", daemonVersion: version, steps },
         );
       },
       { once: true },
