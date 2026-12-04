@@ -109,10 +109,24 @@ mod tests {
     /// A repository with `gitignore` committed, an example file, and these untracked files, plus a
     /// fresh copy of it.
     fn setup(name: &str, gitignore: &str, local_files: &[&str]) -> Setup {
+        setup_with(name, gitignore, local_files, false)
+    }
+
+    /// With `windows_line_endings`, git converts line endings on checkout, as it does by default on
+    /// Windows, so committed files in the copy differ from what was written.
+    fn setup_with(
+        name: &str,
+        gitignore: &str,
+        local_files: &[&str],
+        windows_line_endings: bool,
+    ) -> Setup {
         let dir = TempDir::new(name);
         let repo = dir.path().join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         repository(&repo);
+        if windows_line_endings {
+            git::run(&repo, &["config", "core.autocrlf", "true"]).unwrap();
+        }
         std::fs::write(repo.join(".gitignore"), gitignore).unwrap();
         std::fs::write(repo.join(EXAMPLE), "API_URL=http://localhost\n").unwrap();
         git::run(&repo, &["add", ".gitignore", EXAMPLE]).unwrap();
@@ -169,14 +183,22 @@ mod tests {
 
     #[test]
     fn without_a_local_file_the_example_becomes_the_local_file() {
-        let s = setup("env-example", ".env*\n!.env.example\n", &[]);
-        let copy = copy_env(&s.repo, &s.copy).unwrap();
-        assert!(copy.from_example);
-        assert_eq!(copy.copied, [LOCAL]);
-        assert_eq!(
-            std::fs::read_to_string(s.copy.join(LOCAL)).unwrap(),
-            "API_URL=http://localhost\n"
-        );
+        for windows_line_endings in [false, true] {
+            let s = setup_with(
+                "env-example",
+                ".env*\n!.env.example\n",
+                &[],
+                windows_line_endings,
+            );
+            let copy = copy_env(&s.repo, &s.copy).unwrap();
+            assert!(copy.from_example);
+            assert_eq!(copy.copied, [LOCAL]);
+            // A byte-for-byte copy of the copy's own example, whatever line endings git checked out.
+            assert_eq!(
+                std::fs::read(s.copy.join(LOCAL)).unwrap(),
+                std::fs::read(s.copy.join(EXAMPLE)).unwrap()
+            );
+        }
     }
 
     #[test]
