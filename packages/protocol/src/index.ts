@@ -6,5 +6,10 @@ export type {
   DaemonReady,
   DaemonMessage,
   RejectReason,
+  Session,
+  Snapshot,
   Token,
+  ToolStatus,
+  TranscriptEntry,
+  TurnOutcome,
 } from "./generated.ts";

@@ -18,6 +18,8 @@ export interface Bridge {
   reportStatus(status: ConnectionStatus): void;
   /** Records an error from the page in the local error reports. */
   reportError(error: PageError): void;
+  /** Asks the person to choose a folder. Resolves with its path, or undefined if they cancel. */
+  chooseFolder(): Promise<string | undefined>;
 }
 
 export interface PageError {
@@ -32,10 +34,12 @@ export const CHANNELS: {
   readonly daemon: string;
   readonly status: string;
   readonly error: string;
+  readonly folder: string;
 } = {
   daemon: "daemon:connection",
   status: "daemon:status",
   error: "page:error",
+  folder: "dialog:folder",
 };
 
 export function isConnectionStatus(value: unknown): value is ConnectionStatus {
