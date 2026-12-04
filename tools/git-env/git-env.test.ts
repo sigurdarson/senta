@@ -4,7 +4,7 @@
 // tests with GIT_DIR pointing at a decoy repository and checks the decoy is untouched.
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -27,14 +27,16 @@ await test(
         GIT_WORK_TREE: decoy,
         GIT_INDEX_FILE: join(decoy, ".git", "index"),
       };
-      execFileSync(
+      // Output is kept, so a failing Rust test is named in this test's failure message.
+      const run = spawnSync(
         "cargo",
         ["test", "--quiet", "--locked", "--package", "variations"],
-        {
-          cwd: root,
-          env,
-          stdio: "ignore",
-        },
+        { cwd: root, env, encoding: "utf8" },
+      );
+      assert.equal(
+        run.status,
+        0,
+        `the copy tests failed:\n${run.stdout}\n${run.stderr}`,
       );
       assert.equal(
         readFileSync(config, "utf8"),
