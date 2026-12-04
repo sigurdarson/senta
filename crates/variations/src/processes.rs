@@ -151,7 +151,14 @@ impl<'a> Processes<'a> {
     pub fn start(&self, spec: &Spec) -> Result<Running, ProcessError> {
         let id = new_id()?;
         let mut command = CommandWrap::with_new(&spec.program, |command| {
-            command.args(&spec.args).current_dir(&spec.dir);
+            // Output is discarded until transcripts arrive in Phase 3, where it must be redacted
+            // before it is shown or stored, since development servers can print environment values.
+            command
+                .args(&spec.args)
+                .current_dir(&spec.dir)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
             for (key, value) in &spec.env {
                 command.env(key, value);
             }
@@ -226,6 +233,27 @@ impl<'a> Processes<'a> {
         stopped.survivors = alive;
         self.store.delete_process(&running.id)?;
         Ok(stopped)
+    }
+
+    /// Runs `spec` to completion, such as an install step, and returns how it ended. A run that takes
+    /// longer than `timeout` is stopped and reported as timed out.
+    ///
+    /// # Errors
+    /// If it cannot be started or recorded.
+    pub fn run(
+        &self,
+        spec: &Spec,
+        timeout: Duration,
+    ) -> Result<Option<std::process::ExitStatus>, ProcessError> {
+        let mut running = self.start(spec)?;
+        let deadline = Instant::now() + timeout;
+        while !running.has_exited() && Instant::now() < deadline {
+            running.observe();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let finished = running.has_exited();
+        let stopped = self.stop(running, Duration::ZERO)?;
+        Ok(if finished { stopped.exit } else { None })
     }
 
     /// Stops every tree an earlier run of the daemon left recorded, checking first that the process
