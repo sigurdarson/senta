@@ -13,4 +13,8 @@ fi
 "$node" tools/git-conventions/cli.ts pre-push || exit 1
 pnpm check || exit 1
 # Fixture projects are slow to install and only affected by their own changes. CI checks them all.
-exec pnpm run fixtures --if-changed origin/main
+pnpm run fixtures --if-changed origin/main || exit 1
+# The exit test launches real variations, so it runs only when what it covers changed. CI always runs it.
+if git diff --name-only origin/main...HEAD 2>/dev/null | grep -qE '^(crates/(variations|exit-test)/|fixtures/|Cargo\.lock)'; then
+  exec pnpm run exit-test
+fi

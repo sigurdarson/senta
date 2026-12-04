@@ -59,6 +59,11 @@ jobs:
             pnpm check
           fi
           pnpm run fixtures
+      - name: Exit test
+        # Phase 2's exit test: every fixture launched and torn down three times, nothing left behind.
+        # Its own budget per platform, set from measured runs (decision 0026).
+        timeout-minutes: ${{ matrix.os == 'windows-2025' && 4 || matrix.os == 'macos-26' && 2 || 1 }}
+        run: pnpm run exit-test
 
   ok:
     name: CI ok
