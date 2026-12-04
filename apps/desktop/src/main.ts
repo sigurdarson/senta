@@ -9,7 +9,15 @@ import { join, normalize, relative, isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
-import { app, BrowserWindow, ipcMain, net, protocol, session } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  net,
+  protocol,
+  session,
+} from "electron";
 import {
   PROTOCOL_VERSION,
   type ClientMessage,
@@ -364,6 +372,13 @@ async function main(): Promise<void> {
     },
   });
   lockDown(window);
+  // The only file system access the page gets: a folder the person chose themselves.
+  ipcMain.handle(CHANNELS.folder, async () => {
+    const chosen = await dialog.showOpenDialog(window, {
+      properties: ["openDirectory"],
+    });
+    return chosen.canceled ? undefined : chosen.filePaths[0];
+  });
   await window.loadURL(`${SCHEME}://renderer/index.html`);
   phase("page loaded");
 }

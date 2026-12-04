@@ -3,7 +3,10 @@
   "compilerOptions": {
     "lib": ["esnext", "dom"],
     "types": [],
+    "jsx": "react-jsx",
     "allowImportingTsExtensions": true
   },
-  "include": ["*.ts", "../bridge.ts"]
+  "include": ["*.ts", "*.tsx", "../bridge.ts"],
+  // Tests run on Node, and are checked with the app's Node settings.
+  "exclude": ["*.test.ts"]
 }

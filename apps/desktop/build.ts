@@ -35,15 +35,24 @@ await Promise.all([
     format: "cjs",
     external: ["electron"],
   }),
+  // The page uses React's production build, which is smaller and faster to start than its
+  // development build. The smoke test measures what people run.
   esbuild.build({
     ...shared,
-    entryPoints: [join(root, "src/renderer/renderer.ts")],
+    entryPoints: [join(root, "src/renderer/main.tsx")],
     outfile: join(dist, "renderer/renderer.js"),
     platform: "browser",
     format: "esm",
+    jsx: "automatic",
+    minify: true,
+    define: { "process.env.NODE_ENV": '"production"' },
   }),
   copyFile(
     join(root, "src/renderer/index.html"),
     join(dist, "renderer/index.html"),
+  ),
+  copyFile(
+    join(root, "src/renderer/styles.css"),
+    join(dist, "renderer/styles.css"),
   ),
 ]);

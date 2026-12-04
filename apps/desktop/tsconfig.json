@@ -6,5 +6,5 @@
     "allowImportingTsExtensions": true,
     "resolveJsonModule": true
   },
-  "include": ["build.ts", "smoke.ts", "src/*.ts"]
+  "include": ["build.ts", "smoke.ts", "src/*.ts", "src/renderer/*.test.ts"]
 }
