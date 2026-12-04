@@ -659,6 +659,8 @@ dependencies = [
  "process-wrap",
  "rusqlite",
  "rustix",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

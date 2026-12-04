@@ -156,3 +156,87 @@ fn pid_of(pid: u32) -> Option<rustix::process::Pid> {
         .ok()
         .and_then(rustix::process::Pid::from_raw)
 }
+
+/// A program found on the search path, and any arguments that must come before the caller's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved {
+    pub program: std::path::PathBuf,
+    pub prefix: Vec<std::ffi::OsString>,
+}
+
+/// Finds a program by name on the search path, without a shell. On Windows, package managers are
+/// often installed as command-script shims, which only a shell can run; the shim's real target is
+/// read from it and run directly instead (finding 0029).
+pub fn resolve_program(name: &str) -> Option<Resolved> {
+    let dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH")
+        .map_or_else(Vec::new, |path| std::env::split_paths(&path).collect());
+    resolve_in(&dirs, name, cfg!(windows))
+}
+
+/// The search behind `resolve_program`, with the folders and platform given, so it can be tested.
+pub fn resolve_in(dirs: &[std::path::PathBuf], name: &str, windows: bool) -> Option<Resolved> {
+    let direct = |path: std::path::PathBuf| Resolved {
+        program: path,
+        prefix: vec![],
+    };
+    for dir in dirs {
+        if !windows {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(direct(candidate));
+            }
+            continue;
+        }
+        let exe = dir.join(format!("{name}.exe"));
+        if exe.is_file() {
+            return Some(direct(exe));
+        }
+        for extension in ["cmd", "bat"] {
+            let shim = dir.join(format!("{name}.{extension}"));
+            let Some(target) = std::fs::read_to_string(&shim)
+                .ok()
+                .and_then(|text| shim_target(&text))
+            else {
+                continue;
+            };
+            let target = dir.join(target);
+            let extension = target
+                .extension()
+                .map(|ext| ext.to_string_lossy().to_ascii_lowercase());
+            if matches!(extension.as_deref(), Some("js" | "cjs" | "mjs")) {
+                let node = dir.join("node.exe");
+                let program = if node.is_file() {
+                    node
+                } else {
+                    std::path::PathBuf::from("node.exe")
+                };
+                return Some(Resolved {
+                    program,
+                    prefix: vec![target.into_os_string()],
+                });
+            }
+            let with_exe = target.with_extension("exe");
+            let program = if extension.as_deref() == Some("exe") || !with_exe.is_file() {
+                target
+            } else {
+                with_exe
+            };
+            return Some(direct(program));
+        }
+    }
+    None
+}
+
+/// The target a command-script shim made by npm runs: the last quoted path that starts at the
+/// shim's own folder. Its folder separators are made to suit the platform reading it.
+pub fn shim_target(text: &str) -> Option<String> {
+    const MARKER: &str = "\"%dp0%\\";
+    let start = text.rfind(MARKER)? + MARKER.len();
+    let rest = &text[start..];
+    let end = rest.find('"')?;
+    let target: Vec<&str> = rest[..end]
+        .split('\\')
+        .filter(|part| !part.is_empty())
+        .collect();
+    (!target.is_empty()).then(|| target.join(std::path::MAIN_SEPARATOR_STR))
+}
