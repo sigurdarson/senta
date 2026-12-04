@@ -23,6 +23,15 @@ const MIGRATIONS: &[&str] = &[
         program TEXT NOT NULL,
         started_at INTEGER NOT NULL
     );",
+    "CREATE TABLE sessions (
+        id TEXT PRIMARY KEY REFERENCES copies (id) ON DELETE CASCADE,
+        agent TEXT NOT NULL,
+        project TEXT NOT NULL,
+        base TEXT NOT NULL,
+        agent_session TEXT,
+        turns INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+    );",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,6 +237,86 @@ impl Store {
     }
 }
 
+/// An agent session, recorded so it can be brought back after the daemon restarts. It belongs to the
+/// copy with the same id and is removed with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRecord {
+    pub id: String,
+    pub agent: String,
+    pub project: String,
+    pub base: String,
+    /// The agent's own id for the session, once it has one, so the agent can resume it.
+    pub agent_session: Option<String>,
+    pub turns: u32,
+    pub created_at_ms: i64,
+}
+
+impl Store {
+    /// # Errors
+    /// If the database cannot be written, or no copy has the session's id.
+    pub fn insert_session(&self, session: &SessionRecord) -> Result<(), StoreError> {
+        self.connection.execute(
+            "INSERT INTO sessions (id, agent, project, base, agent_session, turns, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                session.id,
+                session.agent,
+                session.project,
+                session.base,
+                session.agent_session,
+                session.turns,
+                session.created_at_ms
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// # Errors
+    /// If the database cannot be written.
+    pub fn set_session_agent_session(
+        &self,
+        id: &str,
+        agent_session: &str,
+    ) -> Result<(), StoreError> {
+        self.connection.execute(
+            "UPDATE sessions SET agent_session = ?1 WHERE id = ?2",
+            params![agent_session, id],
+        )?;
+        Ok(())
+    }
+
+    /// # Errors
+    /// If the database cannot be written.
+    pub fn set_session_turns(&self, id: &str, turns: u32) -> Result<(), StoreError> {
+        self.connection.execute(
+            "UPDATE sessions SET turns = ?1 WHERE id = ?2",
+            params![turns, id],
+        )?;
+        Ok(())
+    }
+
+    /// # Errors
+    /// If the database cannot be read.
+    pub fn sessions(&self) -> Result<Vec<SessionRecord>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, agent, project, base, agent_session, turns, created_at
+             FROM sessions ORDER BY created_at, id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(SessionRecord {
+                id: row.get(0)?,
+                agent: row.get(1)?,
+                project: row.get(2)?,
+                base: row.get(3)?,
+                agent_session: row.get(4)?,
+                turns: row.get(5)?,
+                created_at_ms: row.get(6)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+}
+
 type Parts = (String, String, String, String, String, i64);
 
 fn row_to_parts(row: &rusqlite::Row<'_>) -> rusqlite::Result<Parts> {
@@ -319,6 +408,39 @@ mod tests {
         let copy = Store::open(&path).unwrap().copy("a").unwrap().unwrap();
         assert_eq!(copy.state, CopyState::Ready);
         assert_eq!(copy.path, PathBuf::from("/copies/a"));
+    }
+
+    #[test]
+    fn a_session_is_kept_with_its_copy_and_removed_with_it() {
+        let dir = TempDir::new("store-sessions");
+        let store = Store::open(&dir.path().join("state.sqlite")).unwrap();
+        let session = SessionRecord {
+            id: "a".into(),
+            agent: "fake".into(),
+            project: "/repo".into(),
+            base: "HEAD".into(),
+            agent_session: None,
+            turns: 0,
+            created_at_ms: 1,
+        };
+        assert!(
+            store.insert_session(&session).is_err(),
+            "a session needs its copy"
+        );
+        store.insert_copy(&record("a")).unwrap();
+        store.insert_session(&session).unwrap();
+        store.set_session_agent_session("a", "agent-1").unwrap();
+        store.set_session_turns("a", 3).unwrap();
+        assert_eq!(
+            store.sessions().unwrap(),
+            [SessionRecord {
+                agent_session: Some("agent-1".into()),
+                turns: 3,
+                ..session
+            }]
+        );
+        store.delete_copy("a").unwrap();
+        assert_eq!(store.sessions().unwrap(), []);
     }
 
     #[test]

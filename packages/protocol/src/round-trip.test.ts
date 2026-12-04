@@ -60,9 +60,19 @@ function buildFakeAgent(): string {
 // Each daemon's data goes in a temporary folder, removed after the test, never the real one.
 const dataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-"));
 const idleDataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-idle-"));
+const restartDataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-restart-"));
+const fakeAgent = buildFakeAgent();
 const started: ChildProcessByStdio<null, Readable, null>[] = [];
 
 function startDaemon(folder: string, ...extra: string[]) {
+  return startDaemonWith({}, folder, ...extra);
+}
+
+function startDaemonWith(
+  environment: Record<string, string>,
+  folder: string,
+  ...extra: string[]
+) {
   const child = spawn(
     "cargo",
     [
@@ -79,7 +89,7 @@ function startDaemon(folder: string, ...extra: string[]) {
     {
       stdio: ["ignore", "pipe", "inherit"],
       // A secret the daemon must never show or store (decision 0045).
-      env: { ...process.env, SENTA_ROUND_TRIP_API_KEY: SECRET },
+      env: { ...process.env, SENTA_ROUND_TRIP_API_KEY: SECRET, ...environment },
     },
   );
   started.push(child);
@@ -238,7 +248,7 @@ async function welcomed(at: DaemonReady): Promise<WebSocket> {
   return socket;
 }
 
-const daemon = startDaemon(dataDir, "--agent", `fake=${buildFakeAgent()}`);
+const daemon = startDaemon(dataDir, "--agent", `fake=${fakeAgent}`);
 const connectionFile = join(dataDir, "daemon.json");
 let ready: DaemonReady | undefined;
 
@@ -551,6 +561,151 @@ await test(
   },
 );
 
+/** Connects, is welcomed, and reads the state, as a client that has just started does. */
+async function client(at: DaemonReady) {
+  const socket = await connect(at.port);
+  const until = inbox(socket);
+  send(socket, {
+    type: "hello",
+    token: at.token,
+    protocolVersion: PROTOCOL_VERSION,
+  });
+  await until("welcome");
+  const state = (await until("state")).message;
+  return { socket, until, state };
+}
+
+/** Sends a prompt and returns the agent's text and the entries' indexes once the turn is over. */
+async function prompted(
+  socket: WebSocket,
+  until: ReturnType<typeof inbox>,
+  session: string,
+  text: string,
+) {
+  send(socket, { type: "prompt", request: 1, session, text });
+  const { message, seen } = await until(
+    "turnEnded",
+    (m) => m.session === session,
+  );
+  const transcript = seen.flatMap((m) =>
+    isType(m, "transcript") && m.session === session ? [m] : [],
+  );
+  return {
+    outcome: message.outcome,
+    seen,
+    indexes: transcript.map((m) => m.index),
+    said: transcript
+      .flatMap((m) => (m.entry.type === "agentText" ? [m.entry.text] : []))
+      .join(""),
+  };
+}
+
+await test(
+  "a session comes back after the daemon restarts, resuming its agent where it can",
+  { timeout: 120_000 },
+  async () => {
+    const agentFlag = ["--agent", `fake=${fakeAgent}`];
+    const first = startDaemon(restartDataDir, ...agentFlag);
+    const one = await client(await first.ready);
+    send(one.socket, {
+      type: "startSession",
+      request: 1,
+      project: repoRoot,
+      base: "HEAD",
+      agent: "fake",
+    });
+    const { session } = (await one.until("sessionStarted")).message;
+    const before = await prompted(one.socket, one.until, session.id, "whoami");
+    const [agentSession, texts] = before.said.split(" ");
+    assert.equal(texts, "1");
+    await prompted(one.socket, one.until, session.id, "write resumed.txt kept");
+    send(one.socket, { type: "stop" });
+    assert.equal(await first.exited, 0);
+
+    // The daemon restarts: the session is there, its agent not running until the next prompt.
+    const second = startDaemon(restartDataDir, ...agentFlag);
+    const two = await client(await second.ready);
+    const back = two.state.sessions.find((s) => s.id === session.id);
+    assert.ok(back !== undefined, "the session is listed again");
+    assert.equal(back.active, false);
+    assert.ok(back.snapshots.some((s) => s.label === "turn 2"));
+    send(two.socket, { type: "history", request: 2, session: session.id });
+    const history = (await two.until("history")).message.entries;
+    assert.ok(history.some((e) => e.type === "prompt" && e.text === "whoami"));
+    const resumed = await prompted(two.socket, two.until, session.id, "whoami");
+    assert.ok(
+      resumed.seen.some(
+        (m) =>
+          isType(m, "sessionChanged") &&
+          m.session.id === session.id &&
+          m.session.active,
+      ),
+      "its agent was started again",
+    );
+    assert.equal(
+      resumed.said,
+      `${String(agentSession)} 1`,
+      "the agent resumed its own session, so no note was needed",
+    );
+    assert.equal(
+      resumed.indexes[0],
+      history.length,
+      "the transcript carries on where it ended",
+    );
+    send(two.socket, { type: "stop" });
+    assert.equal(await second.exited, 0);
+
+    // An agent that cannot resume gets a new session of its own, and a note saying so.
+    const third = startDaemonWith(
+      { SENTA_FAKE_AGENT_NO_RESUME: "1" },
+      restartDataDir,
+      ...agentFlag,
+    );
+    const three = await client(await third.ready);
+    const fresh = await prompted(
+      three.socket,
+      three.until,
+      session.id,
+      "whoami",
+    );
+    const [newSession, withNote] = fresh.said.split(" ");
+    assert.notEqual(newSession, agentSession);
+    assert.equal(withNote, "2", "the prompt carried a note before its text");
+    assert.ok(
+      existsSync(join(restartDataDir, "copies", session.id, "resumed.txt")),
+    );
+    send(three.socket, { type: "stop" });
+    assert.equal(await third.exited, 0);
+
+    // An agent that can only load a session replays it; the replay is not recorded again.
+    const fourth = startDaemonWith(
+      { SENTA_FAKE_AGENT_LOAD_ONLY: "1" },
+      restartDataDir,
+      ...agentFlag,
+    );
+    const four = await client(await fourth.ready);
+    const loaded = await prompted(
+      four.socket,
+      four.until,
+      session.id,
+      "whoami",
+    );
+    assert.equal(
+      loaded.said,
+      `${String(newSession)} 1`,
+      "the agent loaded its session",
+    );
+    send(four.socket, { type: "history", request: 3, session: session.id });
+    const all = (await four.until("history")).message.entries;
+    assert.ok(
+      !JSON.stringify(all).includes("replayed from an earlier run"),
+      "a replayed conversation is not recorded twice",
+    );
+    send(four.socket, { type: "stop" });
+    assert.equal(await fourth.exited, 0);
+  },
+);
+
 // If a test above failed before a daemon could exit, stop it so nothing outlives the test run.
 for (const child of started) {
   if (isRunning(child)) {
@@ -559,3 +714,4 @@ for (const child of started) {
 }
 rmSync(dataDir, { recursive: true, force: true });
 rmSync(idleDataDir, { recursive: true, force: true });
+rmSync(restartDataDir, { recursive: true, force: true });

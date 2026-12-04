@@ -3,9 +3,12 @@
 //! Starting a session makes a copy, starts the agent in it as a supervised process tree, and opens an
 //! Agent Client Protocol session whose working folder is the copy. Everything a session does is sent
 //! to every connected client as it happens, and kept in the session's transcript, both redacted
-//! (decision 0045). The copy is snapshotted as the
-//! session starts and after every turn that changed it, and can be put back at any snapshot
-//! (decision 0044).
+//! (decision 0045). The copy is snapshotted as the session starts and after every turn that changed
+//! it, and can be put back at any snapshot (decision 0044).
+//!
+//! A session outlives its agent (decision 0046). It is recorded in the store, so it comes back when
+//! the daemon restarts. If its agent is not running, the next prompt starts it again and resumes the
+//! agent's own session where the agent can.
 //!
 //! The store, copies and process trees are used from blocking tasks, since git and process control
 //! block, and the daemon runs on a single thread.
@@ -19,13 +22,13 @@ use std::time::Duration;
 use agents::acp::{
     AgentNotification, AgentRequest, AgentResponse, CancelNotification, ClientRequest,
     ClientResponse, ContentBlock, ContentChunk, Error as AcpError, InitializeRequest,
-    NewSessionRequest, PromptRequest, RequestPermissionOutcome, SessionId, SessionUpdate,
-    StopReason, TextContent, ToolCallStatus,
+    LoadSessionRequest, NewSessionRequest, PromptRequest, RequestPermissionOutcome,
+    ResumeSessionRequest, SessionId, SessionUpdate, StopReason, TextContent, ToolCallStatus,
 };
 use agents::{Incoming, Link, ProtocolVersion, permission};
 use protocol::{DaemonMessage, Session, Snapshot, ToolStatus, TranscriptEntry, TurnOutcome};
 use tokio::sync::{broadcast, mpsc, watch};
-use variations::{Copies, Processes, Running, Snapshots, Store, command_spec};
+use variations::{Copies, Processes, Running, SessionRecord, Snapshots, Store, command_spec};
 
 use crate::Hold;
 use crate::transcript::{self, Transcript};
@@ -42,6 +45,10 @@ const OBSERVE_EVERY: Duration = Duration::from_secs(2);
 const RESTORED_NOTE: &str = "Since your last turn, the files in your working folder were restored \
 to an earlier snapshot by the person you are working with. Read files again before relying on what \
 you remember of them.";
+/// Told to an agent started again for a session whose earlier conversation it could not bring back.
+const CONTINUED_NOTE: &str = "You are continuing earlier work in your working folder, but your \
+previous conversation with the person could not be restored. Look at the files to see where things \
+stand before relying on any assumption about them.";
 /// How many events a slow client may fall behind before it is disconnected. It then reconnects and
 /// is sent the current state.
 const EVENT_BACKLOG: usize = 1024;
@@ -55,16 +62,24 @@ pub fn default_agents() -> BTreeMap<String, Vec<String>> {
 type Tree = Arc<Mutex<Option<Running>>>;
 type Shared<T> = Arc<Mutex<T>>;
 
+/// A running agent, connected and in its session.
+struct Agent {
+    link: Arc<Link>,
+    acp_session: SessionId,
+    tree: Tree,
+}
+
 struct Live {
     info: Session,
     copy: PathBuf,
     transcript: Shared<Transcript>,
-    link: Arc<Link>,
-    acp_session: SessionId,
-    tree: Tree,
+    /// Present while the agent runs.
+    agent: Option<Agent>,
+    /// The agent's own id for the session, kept so it can be resumed after the agent restarts.
+    agent_session: Option<String>,
     turns: u32,
-    /// Whether the copy was restored since the agent's last turn.
-    restored: bool,
+    /// Notes to give the agent with its next prompt, such as that its files were restored.
+    notes: Vec<&'static str>,
 }
 
 pub struct Sessions {
@@ -92,6 +107,13 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| format!("a background task failed: {e}"))?
 }
 
+/// The secrets to redact from a session's transcript (decision 0045).
+fn secrets_for(project: &Path, copy: &Path) -> Vec<String> {
+    let environment = std::env::vars_os()
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)));
+    transcript::secrets(&[project, copy], environment)
+}
+
 impl Sessions {
     pub fn new(
         store: Store,
@@ -112,6 +134,56 @@ impl Sessions {
             holds,
             closing: AtomicBool::new(false),
         })
+    }
+
+    /// Brings back the sessions an earlier run recorded, with their agents not running. Each starts
+    /// its agent again with its next prompt. Returns how many.
+    pub async fn load(&self) -> Result<usize, String> {
+        let store = Arc::clone(&self.store);
+        let snapshots = Arc::clone(&self.snapshots);
+        let transcripts_dir = self.transcripts_dir.clone();
+        let loaded = blocking(move || {
+            let store = lock(&store);
+            let mut loaded = Vec::new();
+            for record in store.sessions().map_err(|e| e.to_string())? {
+                let Some(copy) = store.copy(&record.id).map_err(|e| e.to_string())? else {
+                    continue;
+                };
+                let taken = snapshots.list(&record.id, &copy.path)?;
+                let secrets = secrets_for(Path::new(&record.project), &copy.path);
+                let path = transcript::path(&transcripts_dir, &record.id);
+                let transcript = Transcript::open(&path, secrets)?;
+                loaded.push((record, copy.path, taken, transcript));
+            }
+            Ok(loaded)
+        })
+        .await?;
+        let count = loaded.len();
+        let mut live = lock(&self.live);
+        for (record, copy, taken, transcript) in loaded {
+            let info = Session {
+                id: record.id.clone(),
+                agent: record.agent,
+                project: record.project,
+                base: record.base,
+                busy: false,
+                active: false,
+                snapshots: taken.into_iter().map(snapshot).collect(),
+            };
+            live.insert(
+                record.id,
+                Live {
+                    info,
+                    copy,
+                    transcript: Arc::new(Mutex::new(transcript)),
+                    agent: None,
+                    agent_session: record.agent_session,
+                    turns: record.turns,
+                    notes: vec![],
+                },
+            );
+        }
+        Ok(count)
     }
 
     /// What a client that has just connected needs to see.
@@ -148,13 +220,28 @@ impl Sessions {
         }
     }
 
-    /// A live session's transcript so far.
+    /// Tells every client how a session stands now.
+    fn changed(&self, session: &str) {
+        let info = lock(&self.live).get(session).map(|live| live.info.clone());
+        if let Some(session) = info {
+            let _ = self.events.send(DaemonMessage::SessionChanged { session });
+        }
+    }
+
+    /// A session's transcript so far.
     pub fn history(&self, session: &str) -> Result<Vec<TranscriptEntry>, String> {
-        // Only the id of a running session is used to find a file, never one a client made up.
+        // Only the id of a known session is used to find a file, never one a client made up.
         if !lock(&self.live).contains_key(session) {
             return Err(format!("no session {session}"));
         }
         transcript::read(&transcript::path(&self.transcripts_dir, session))
+    }
+
+    fn command(&self, agent: &str) -> Result<Vec<String>, String> {
+        self.agents
+            .get(agent)
+            .cloned()
+            .ok_or_else(|| format!("no agent named {agent}"))
     }
 
     /// Starts `agent` in a new copy of `project` at `base`.
@@ -165,11 +252,7 @@ impl Sessions {
         base: String,
         agent: String,
     ) -> Result<(), String> {
-        let command = self
-            .agents
-            .get(&agent)
-            .cloned()
-            .ok_or_else(|| format!("no agent named {agent}"))?;
+        let command = self.command(&agent)?;
         if self.closing.load(Ordering::SeqCst) {
             return Err("the daemon is stopping".to_owned());
         }
@@ -187,42 +270,31 @@ impl Sessions {
             running,
             pipes,
         } = blocking(move || parts.prepare(&repo, &at, &name, &command)).await?;
-
-        let tree: Tree = Arc::new(Mutex::new(Some(running)));
-        tokio::spawn(observe(Arc::clone(&tree)));
-        let (link, incoming) = Link::new(pipes.stdout, pipes.stdin);
-        let link = Arc::new(link);
         let transcript = Arc::new(Mutex::new(transcript));
-        tokio::spawn(Arc::clone(self).serve_agent(
-            copy.id.clone(),
-            copy.path.clone(),
-            Arc::clone(&transcript),
-            Arc::clone(&link),
-            incoming,
-        ));
-        let opened = match tokio::time::timeout(AGENT_START, open(&link, &copy.path)).await {
-            Ok(opened) => opened,
-            Err(_) => Err(format!(
-                "the agent did not open a session within {} s",
-                AGENT_START.as_secs()
-            )),
-        };
-        let acp_session = match opened {
-            Ok(acp_session) if !self.closing.load(Ordering::SeqCst) => acp_session,
+        let connected = self
+            .connect(&copy.id, &copy.path, &transcript, running, pipes, None)
+            .await;
+        let (agent_process, _) = match connected {
+            Ok(connected) if !self.closing.load(Ordering::SeqCst) => connected,
             failed => {
-                self.stop_tree(&tree).await;
+                if let Ok((agent_process, _)) = failed.as_ref() {
+                    self.stop_tree(&agent_process.tree).await;
+                }
                 let _ = self.remove_copy(&copy.id).await;
                 return Err(failed
                     .err()
                     .unwrap_or_else(|| "the daemon is stopping".to_owned()));
             }
         };
+        let agent_session = agent_process.acp_session.to_string();
+        self.record_agent_session(&copy.id, &agent_session).await;
         let info = Session {
             id: copy.id.clone(),
             agent,
             project,
             base,
             busy: false,
+            active: true,
             snapshots: vec![snapshot(first)],
         };
         lock(&self.live).insert(
@@ -231,11 +303,10 @@ impl Sessions {
                 info: info.clone(),
                 copy: copy.path,
                 transcript,
-                link,
-                acp_session,
-                tree,
+                agent: Some(agent_process),
+                agent_session: Some(agent_session),
                 turns: 0,
-                restored: false,
+                notes: vec![],
             },
         );
         let _ = self.events.send(DaemonMessage::SessionStarted {
@@ -245,9 +316,140 @@ impl Sessions {
         Ok(())
     }
 
-    /// Sends a prompt. The turn runs on its own; its end is announced to every client.
+    async fn record_agent_session(&self, id: &str, agent_session: &str) {
+        let store = Arc::clone(&self.store);
+        let (id, agent_session) = (id.to_owned(), agent_session.to_owned());
+        let recorded = blocking(move || {
+            lock(&store)
+                .set_session_agent_session(&id, &agent_session)
+                .map_err(|e| e.to_string())
+        })
+        .await;
+        if let Err(error) = recorded {
+            eprintln!("daemon: could not record a session: {error}");
+        }
+    }
+
+    /// Talks to an agent that was just started in `copy`, and opens its session: the earlier one if
+    /// `resume` names it and the agent can bring it back, otherwise a new one. Returns the agent, and
+    /// whether the earlier session was brought back. The agent is stopped again if this fails.
+    async fn connect(
+        self: &Arc<Self>,
+        session: &str,
+        copy: &Path,
+        transcript: &Shared<Transcript>,
+        running: Running,
+        pipes: variations::Pipes,
+        resume: Option<String>,
+    ) -> Result<(Agent, bool), String> {
+        let tree: Tree = Arc::new(Mutex::new(Some(running)));
+        tokio::spawn(observe(Arc::clone(&tree)));
+        let (link, incoming) = Link::new(pipes.stdout, pipes.stdin);
+        let link = Arc::new(link);
+        let replaying = Arc::new(AtomicBool::new(false));
+        tokio::spawn(Arc::clone(self).serve_agent(
+            Served {
+                session: session.to_owned(),
+                copy: copy.to_path_buf(),
+                transcript: Arc::clone(transcript),
+                link: Arc::clone(&link),
+                tree: Arc::clone(&tree),
+                replaying: Arc::clone(&replaying),
+            },
+            incoming,
+        ));
+        let opening = open(&link, copy, resume, &replaying);
+        let opened = match tokio::time::timeout(AGENT_START, opening).await {
+            Ok(opened) => opened,
+            Err(_) => Err(format!(
+                "the agent did not open a session within {} s",
+                AGENT_START.as_secs()
+            )),
+        };
+        match opened {
+            Ok((acp_session, resumed)) => Ok((
+                Agent {
+                    link,
+                    acp_session,
+                    tree,
+                },
+                resumed,
+            )),
+            Err(error) => {
+                self.stop_tree(&tree).await;
+                Err(error)
+            }
+        }
+    }
+
+    /// Starts a session's agent again, as its next prompt needs it, and resumes its conversation if
+    /// the agent can.
+    async fn wake(self: &Arc<Self>, session: &str) -> Result<(Arc<Link>, SessionId), String> {
+        let (agent, copy, transcript, resume) = {
+            let live = lock(&self.live);
+            let found = live
+                .get(session)
+                .ok_or_else(|| format!("no session {session}"))?;
+            (
+                found.info.agent.clone(),
+                found.copy.clone(),
+                Arc::clone(&found.transcript),
+                found.agent_session.clone(),
+            )
+        };
+        let command = self.command(&agent)?;
+        let store = Arc::clone(&self.store);
+        let at = copy.clone();
+        let (running, pipes) = blocking(move || {
+            command_spec(&command, at)
+                .map_err(|e| e.to_string())
+                .and_then(|spec| {
+                    Processes::new(&lock(&store))
+                        .start_piped(&spec)
+                        .map_err(|e| e.to_string())
+                })
+        })
+        .await
+        .map_err(|e| format!("could not start {agent}: {e}"))?;
+        let (agent_process, resumed) = self
+            .connect(session, &copy, &transcript, running, pipes, resume)
+            .await?;
+        let agent_session = agent_process.acp_session.to_string();
+        if !resumed {
+            self.record_agent_session(session, &agent_session).await;
+        }
+        let handle = (
+            Arc::clone(&agent_process.link),
+            agent_process.acp_session.clone(),
+        );
+        let stale = {
+            let mut live = lock(&self.live);
+            match live.get_mut(session) {
+                Some(found) if !self.closing.load(Ordering::SeqCst) => {
+                    found.info.active = true;
+                    found.agent_session = Some(agent_session);
+                    if !resumed {
+                        found.notes.push(CONTINUED_NOTE);
+                    }
+                    found.agent = Some(agent_process);
+                    None
+                }
+                // Discarded, or the daemon is stopping, while the agent started.
+                _ => Some(agent_process),
+            }
+        };
+        if let Some(stale) = stale {
+            self.stop_tree(&stale.tree).await;
+            return Err("the session ended while its agent started".to_owned());
+        }
+        self.changed(session);
+        Ok(handle)
+    }
+
+    /// Sends a prompt. The turn runs on its own; its end is announced to every client. If the agent
+    /// is not running, it is started first.
     pub fn prompt(self: &Arc<Self>, session: &str, text: String) -> Result<(), String> {
-        let (link, acp_session, copy, transcript, turn, restored) = {
+        let (running, copy, transcript, turn) = {
             let mut live = lock(&self.live);
             let found = live
                 .get_mut(session)
@@ -258,12 +460,13 @@ impl Sessions {
             found.info.busy = true;
             found.turns += 1;
             (
-                Arc::clone(&found.link),
-                found.acp_session.clone(),
+                found
+                    .agent
+                    .as_ref()
+                    .map(|agent| (Arc::clone(&agent.link), agent.acp_session.clone())),
                 found.copy.clone(),
                 Arc::clone(&found.transcript),
                 found.turns,
-                std::mem::take(&mut found.restored),
             )
         };
         self.emit(
@@ -277,27 +480,25 @@ impl Sessions {
         let session = session.to_owned();
         tokio::spawn(async move {
             let _hold = hold;
-            let mut prompt = Vec::new();
-            if restored {
-                prompt.push(ContentBlock::Text(TextContent::new(RESTORED_NOTE)));
-            }
-            prompt.push(ContentBlock::Text(TextContent::new(text)));
-            let request = PromptRequest::new(acp_session, prompt);
-            let outcome = match link.request(ClientRequest::PromptRequest(request)).await {
-                Ok(AgentResponse::PromptResponse(response)) => outcome(response.stop_reason),
-                Ok(_) => TurnOutcome::Failed {
-                    reason: "the agent sent an unexpected answer".to_owned(),
-                },
-                Err(error) => TurnOutcome::Failed {
-                    reason: error.to_string(),
-                },
+            let agent = match running {
+                Some(agent) => Ok(agent),
+                None => this.wake(&session).await,
+            };
+            let outcome = match agent {
+                Ok((link, acp_session)) => this.turn(&session, &link, acp_session, text).await,
+                Err(reason) => TurnOutcome::Failed { reason },
             };
             // Snapshotted before the turn is announced as over, so a client never sees a finished
             // turn without its snapshot. A cancelled or failed turn may still have changed files.
             let snapshots = Arc::clone(&this.snapshots);
+            let store = Arc::clone(&this.store);
             let id = session.clone();
-            let taken =
-                blocking(move || snapshots.snapshot(&id, &copy, &format!("turn {turn}"))).await;
+            let taken = blocking(move || {
+                let taken = snapshots.snapshot(&id, &copy, &format!("turn {turn}"));
+                let _ = lock(&store).set_session_turns(&id, turn);
+                taken
+            })
+            .await;
             // Text held back in case it was the start of a secret is shown as the turn ends.
             let rest = lock(&transcript).flush();
             this.send_entries(&session, rest);
@@ -308,6 +509,34 @@ impl Sessions {
                 .send(DaemonMessage::TurnEnded { session, outcome });
         });
         Ok(())
+    }
+
+    /// Runs one turn: the prompt, with any notes for the agent first.
+    async fn turn(
+        &self,
+        session: &str,
+        link: &Link,
+        acp_session: SessionId,
+        text: String,
+    ) -> TurnOutcome {
+        let notes = lock(&self.live)
+            .get_mut(session)
+            .map_or_else(Vec::new, |live| std::mem::take(&mut live.notes));
+        let mut prompt: Vec<ContentBlock> = notes
+            .into_iter()
+            .map(|note| ContentBlock::Text(TextContent::new(note)))
+            .collect();
+        prompt.push(ContentBlock::Text(TextContent::new(text)));
+        let request = PromptRequest::new(acp_session, prompt);
+        match link.request(ClientRequest::PromptRequest(request)).await {
+            Ok(AgentResponse::PromptResponse(response)) => outcome(response.stop_reason),
+            Ok(_) => TurnOutcome::Failed {
+                reason: "the agent sent an unexpected answer".to_owned(),
+            },
+            Err(error) => TurnOutcome::Failed {
+                reason: error.to_string(),
+            },
+        }
     }
 
     /// Records snapshots that were taken, tells every client, and ends the session's busy state.
@@ -364,8 +593,9 @@ impl Sessions {
         let error = restored.as_ref().err().cloned();
         if error.is_none()
             && let Some(live) = lock(&self.live).get_mut(session)
+            && !live.notes.contains(&RESTORED_NOTE)
         {
-            live.restored = true;
+            live.notes.push(RESTORED_NOTE);
         }
         self.finish(session, restored);
         if let Some(error) = error {
@@ -378,7 +608,7 @@ impl Sessions {
         Ok(())
     }
 
-    /// Removes a copy, its snapshots and its transcript.
+    /// Removes a copy, its snapshots and its transcript. Its session record goes with the copy.
     async fn remove_copy(&self, id: &str) -> Result<(), String> {
         let store = Arc::clone(&self.store);
         let snapshots = Arc::clone(&self.snapshots);
@@ -400,10 +630,14 @@ impl Sessions {
         let found = live
             .get(session)
             .ok_or_else(|| format!("no session {session}"))?;
-        found
+        let agent = found
+            .agent
+            .as_ref()
+            .ok_or_else(|| "the session's agent is not running".to_owned())?;
+        agent
             .link
             .notify(&agents::acp::ClientNotification::CancelNotification(
-                CancelNotification::new(found.acp_session.clone()),
+                CancelNotification::new(agent.acp_session.clone()),
             ));
         Ok(())
     }
@@ -413,7 +647,9 @@ impl Sessions {
         let live = lock(&self.live)
             .remove(session)
             .ok_or_else(|| format!("no session {session}"))?;
-        self.stop_tree(&live.tree).await;
+        if let Some(agent) = live.agent {
+            self.stop_tree(&agent.tree).await;
+        }
         let removed = self.remove_copy(session).await;
         let _ = self.events.send(DaemonMessage::SessionEnded {
             session: session.to_owned(),
@@ -422,12 +658,16 @@ impl Sessions {
         removed
     }
 
-    /// Stops every agent, as the daemon stops. Their copies are kept, still recorded (decision 0041).
+    /// Stops every agent, as the daemon stops. Sessions stay recorded, with their copies, and come
+    /// back when the daemon next starts (decision 0046).
     pub async fn shutdown(&self) {
         self.closing.store(true, Ordering::SeqCst);
-        let all: Vec<Live> = lock(&self.live).drain().map(|(_, live)| live).collect();
-        for live in all {
-            self.stop_tree(&live.tree).await;
+        let agents: Vec<Agent> = lock(&self.live)
+            .values_mut()
+            .filter_map(|live| live.agent.take())
+            .collect();
+        for agent in agents {
+            self.stop_tree(&agent.tree).await;
         }
     }
 
@@ -454,15 +694,22 @@ impl Sessions {
         }
     }
 
-    /// Answers what the agent asks and passes on what it reports, until its output ends.
+    /// Answers what the agent asks and passes on what it reports, until its output ends. While the
+    /// agent replays an earlier conversation, what it reports is already in the transcript and is
+    /// dropped.
     async fn serve_agent(
         self: Arc<Self>,
-        session: String,
-        copy: PathBuf,
-        transcript: Shared<Transcript>,
-        link: Arc<Link>,
+        served: Served,
         mut incoming: mpsc::UnboundedReceiver<Incoming>,
     ) {
+        let Served {
+            session,
+            copy,
+            transcript,
+            link,
+            tree,
+            replaying,
+        } = served;
         while let Some(message) = incoming.recv().await {
             match message {
                 Incoming::Request {
@@ -488,23 +735,48 @@ impl Sessions {
                     link.respond(&id, Err(AcpError::method_not_found()));
                 }
                 Incoming::Notification(AgentNotification::SessionNotification(notification)) => {
-                    if let Some(entry) = entry(notification.update) {
+                    if !replaying.load(Ordering::SeqCst)
+                        && let Some(entry) = entry(notification.update)
+                    {
                         self.emit(&session, &transcript, entry);
                     }
                 }
                 Incoming::Notification(_) => {}
             }
         }
-        // The agent's output ended: it exited or is about to. Its copy is kept.
-        let ended = lock(&self.live).remove(&session);
-        if let Some(live) = ended {
-            self.stop_tree(&live.tree).await;
-            let _ = self.events.send(DaemonMessage::SessionEnded {
-                session,
-                reason: "the agent exited".to_owned(),
-            });
+        // The agent's output ended: it exited or is about to. The session stays, and starts its
+        // agent again with its next prompt. A newer agent of the same session is left alone.
+        let ended = {
+            let mut live = lock(&self.live);
+            live.get_mut(&session).and_then(|found| {
+                let ours = found
+                    .agent
+                    .as_ref()
+                    .is_some_and(|agent| Arc::ptr_eq(&agent.tree, &tree));
+                if ours {
+                    found.info.active = false;
+                    found.agent.take()
+                } else {
+                    None
+                }
+            })
+        };
+        if let Some(agent) = ended {
+            self.stop_tree(&agent.tree).await;
+            self.changed(&session);
         }
     }
+}
+
+/// One running agent, as the task that serves it sees it.
+struct Served {
+    session: String,
+    copy: PathBuf,
+    transcript: Shared<Transcript>,
+    link: Arc<Link>,
+    tree: Tree,
+    /// Set while the agent replays an earlier conversation, which is already in the transcript.
+    replaying: Arc<AtomicBool>,
 }
 
 /// What starting a session needs from the daemon, to use off its thread.
@@ -515,7 +787,7 @@ struct Parts {
     transcripts_dir: PathBuf,
 }
 
-/// A copy with its first snapshot, an empty transcript, and its agent started.
+/// A copy with its first snapshot, an empty transcript, its record, and its agent started.
 struct Prepared {
     copy: variations::CopyRecord,
     first: variations::Snapshot,
@@ -525,8 +797,8 @@ struct Prepared {
 }
 
 impl Parts {
-    /// Makes a copy of `repo` at `at`, snapshots it, starts its transcript and starts the agent in it.
-    /// If any step fails, everything made so far is removed again.
+    /// Makes a copy of `repo` at `at`, snapshots it, starts its transcript, records the session and
+    /// starts the agent in it. If any step fails, everything made so far is removed again.
     fn prepare(
         &self,
         repo: &Path,
@@ -538,16 +810,26 @@ impl Parts {
         let copies = Copies::new(&store, self.copies_dir.clone());
         let copy = copies.create(repo, at).map_err(|e| e.to_string())?;
         let transcript_path = transcript::path(&self.transcripts_dir, &copy.id);
-        let started = self
-            .snapshots
-            .start(&copy.id, &copy.path, "start")
-            .map_err(|e| format!("could not take the first snapshot: {e}"))
+        let record = SessionRecord {
+            id: copy.id.clone(),
+            agent: name.to_owned(),
+            project: repo.to_string_lossy().into_owned(),
+            base: at.to_owned(),
+            agent_session: None,
+            turns: 0,
+            created_at_ms: copy.created_at_ms,
+        };
+        let started = store
+            .insert_session(&record)
+            .map_err(|e| e.to_string())
+            .and_then(|()| {
+                self.snapshots
+                    .start(&copy.id, &copy.path, "start")
+                    .map_err(|e| format!("could not take the first snapshot: {e}"))
+            })
             .and_then(|first| {
-                let environment = std::env::vars_os().filter_map(|(name, value)| {
-                    Some((name.into_string().ok()?, value.into_string().ok()?))
-                });
-                let secrets = transcript::secrets(&[repo, &copy.path], environment);
-                Transcript::create(&transcript_path, secrets).map(|t| (first, t))
+                Transcript::create(&transcript_path, secrets_for(repo, &copy.path))
+                    .map(|t| (first, t))
             })
             .and_then(|(first, transcript)| {
                 command_spec(command, copy.path.clone())
@@ -577,21 +859,53 @@ impl Parts {
     }
 }
 
-/// Opens the protocol connection and a session in `copy`.
-async fn open(link: &Link, copy: &Path) -> Result<SessionId, String> {
+/// Opens the protocol connection and a session in `copy`: the session named by `resume` if the
+/// agent can bring it back, otherwise a new one. Returns its id, and whether it was brought back.
+async fn open(
+    link: &Link,
+    copy: &Path,
+    resume: Option<String>,
+    replaying: &AtomicBool,
+) -> Result<(SessionId, bool), String> {
     let initialize = ClientRequest::InitializeRequest(InitializeRequest::new(ProtocolVersion::V1));
-    match link.request(initialize).await {
+    let capabilities = match link.request(initialize).await {
         Ok(AgentResponse::InitializeResponse(response))
-            if response.protocol_version == ProtocolVersion::V1 => {}
+            if response.protocol_version == ProtocolVersion::V1 =>
+        {
+            response.agent_capabilities
+        }
         Ok(AgentResponse::InitializeResponse(_)) => {
             return Err("the agent does not speak version 1 of the protocol".to_owned());
         }
         Ok(_) => return Err("the agent sent an unexpected answer".to_owned()),
         Err(error) => return Err(error.to_string()),
+    };
+    if let Some(earlier) = resume {
+        let id = SessionId::from(earlier);
+        // Resuming does not replay the conversation; loading does, and the replay is dropped.
+        if capabilities.session_capabilities.resume.is_some() {
+            let request = ResumeSessionRequest::new(id.clone(), copy);
+            if let Ok(AgentResponse::ResumeSessionResponse(_)) = link
+                .request(ClientRequest::ResumeSessionRequest(request))
+                .await
+            {
+                return Ok((id, true));
+            }
+        } else if capabilities.load_session {
+            replaying.store(true, Ordering::SeqCst);
+            let request = LoadSessionRequest::new(id.clone(), copy);
+            let loaded = link
+                .request(ClientRequest::LoadSessionRequest(request))
+                .await;
+            replaying.store(false, Ordering::SeqCst);
+            if let Ok(AgentResponse::LoadSessionResponse(_)) = loaded {
+                return Ok((id, true));
+            }
+        }
     }
     let new = ClientRequest::NewSessionRequest(NewSessionRequest::new(copy));
     match link.request(new).await {
-        Ok(AgentResponse::NewSessionResponse(response)) => Ok(response.session_id),
+        Ok(AgentResponse::NewSessionResponse(response)) => Ok((response.session_id, false)),
         Ok(_) => Err("the agent sent an unexpected answer".to_owned()),
         Err(error) => Err(error.to_string()),
     }

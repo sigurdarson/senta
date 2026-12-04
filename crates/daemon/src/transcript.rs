@@ -172,6 +172,20 @@ impl Transcript {
         })
     }
 
+    /// Opens a transcript kept from an earlier run, to carry on where it ended.
+    pub fn open(path: &Path, secrets: Vec<String>) -> Result<Self, String> {
+        let kept = read(path).map_or(0, |entries| entries.len());
+        let file = platform::append_owner_only(path)
+            .map_err(|e| format!("could not open {}: {e}", path.display()))?;
+        Ok(Self {
+            secrets,
+            text: Stream::default(),
+            thought: Stream::default(),
+            file,
+            next: u32::try_from(kept).unwrap_or(u32::MAX),
+        })
+    }
+
     /// Records what happened, and returns what to show, numbered. Streamed text may come out later.
     pub fn record(&mut self, entry: TranscriptEntry) -> Vec<(u32, TranscriptEntry)> {
         let secrets = &self.secrets;
@@ -378,6 +392,22 @@ mod tests {
             text: "next".into(),
         });
         assert_eq!(texts(&flushed), "sk-li", "and shown when the text ends");
+    }
+
+    #[test]
+    fn a_reopened_transcript_carries_on_numbering_where_it_ended() {
+        let file = TempFile::new("reopen");
+        let mut first = Transcript::create(&file.0, secrets()).unwrap();
+        first.record(TranscriptEntry::Prompt { text: "one".into() });
+        first.record(TranscriptEntry::Prompt { text: "two".into() });
+        drop(first);
+        let mut again = Transcript::open(&file.0, secrets()).unwrap();
+        let shown = again.record(TranscriptEntry::Prompt {
+            text: "three".into(),
+        });
+        assert_eq!(shown[0].0, 2);
+        assert_eq!(read(&file.0).unwrap().len(), 3);
+        assert!(platform::is_owner_only(&file.0));
     }
 
     #[test]

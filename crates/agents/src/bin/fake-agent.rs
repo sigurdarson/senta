@@ -6,6 +6,12 @@
 //! - `wait` does nothing until the turn is cancelled.
 //! - `linger` makes it keep running after its input closes, as a stuck agent would, so a test can
 //!   check that it is stopped rather than left to exit on its own.
+//! - `whoami` says which session the prompt was for, and how many texts the prompt held.
+//!
+//! It can resume a session by id, unless `SENTA_FAKE_AGENT_NO_RESUME` is set in its environment. With
+//! `SENTA_FAKE_AGENT_LOAD_ONLY` set it cannot resume but can load a session, replaying a message
+//! saying so as loading agents replay their history. Tests use these to see what a daemon does with
+//! each kind of agent.
 //!
 //! The last text of a prompt is the command; anything before it, such as a note from the daemon,
 //! is ignored. Anything else ends the turn with a refusal. It writes its process id to a file in each session's
@@ -16,16 +22,20 @@ use std::path::{Path, PathBuf};
 
 use agents::ProtocolVersion;
 use agents::acp::{
-    AgentResponse, ClientNotification, ClientRequest, ContentBlock, ContentChunk,
-    InitializeResponse, NewSessionResponse, PermissionOption, PermissionOptionKind, PromptRequest,
-    PromptResponse, RequestId, RequestPermissionOutcome, RequestPermissionRequest,
-    RequestPermissionResponse, SessionId, SessionNotification, SessionUpdate, StopReason,
-    TextContent, ToolCall, ToolCallLocation, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
-    ToolKind,
+    AgentCapabilities, AgentResponse, ClientNotification, ClientRequest, ContentBlock,
+    ContentChunk, InitializeResponse, LoadSessionResponse, NewSessionResponse, PermissionOption,
+    PermissionOptionKind, PromptRequest, PromptResponse, RequestId, RequestPermissionOutcome,
+    RequestPermissionRequest, RequestPermissionResponse, ResumeSessionResponse,
+    SessionCapabilities, SessionId, SessionNotification, SessionResumeCapabilities, SessionUpdate,
+    StopReason, TextContent, ToolCall, ToolCallLocation, ToolCallStatus, ToolCallUpdate,
+    ToolCallUpdateFields, ToolKind,
 };
 use serde_json::{Map, Value, json};
 
 const PID_FILE: &str = "fake-agent.pid";
+const LOAD_ONLY: &str = "SENTA_FAKE_AGENT_LOAD_ONLY";
+/// What it replays when loading a session. A daemon must not record it again.
+const REPLAYED: &str = "replayed from an earlier run";
 
 fn main() {
     let mut agent = Agent {
@@ -100,19 +110,51 @@ impl<L: Iterator<Item = std::io::Result<String>>> Agent<L> {
 
     fn handle(&mut self, id: RequestId, request: ClientRequest) {
         match request {
-            ClientRequest::InitializeRequest(_) => reply(
-                &id,
-                &AgentResponse::InitializeResponse(InitializeResponse::new(ProtocolVersion::V1)),
-            ),
+            ClientRequest::InitializeRequest(_) => {
+                let load_only = std::env::var_os(LOAD_ONLY).is_some();
+                let mut sessions = SessionCapabilities::new();
+                if std::env::var_os("SENTA_FAKE_AGENT_NO_RESUME").is_none() && !load_only {
+                    sessions = sessions.resume(SessionResumeCapabilities::new());
+                }
+                let capabilities = AgentCapabilities::new()
+                    .session_capabilities(sessions)
+                    .load_session(load_only);
+                reply(
+                    &id,
+                    &AgentResponse::InitializeResponse(
+                        InitializeResponse::new(ProtocolVersion::V1)
+                            .agent_capabilities(capabilities),
+                    ),
+                );
+            }
             ClientRequest::NewSessionRequest(new) => {
-                self.cwd = new.cwd;
-                // Lets a test check that stopping the daemon stopped this process.
-                let _ = std::fs::write(self.cwd.join(PID_FILE), std::process::id().to_string());
+                self.started(new.cwd);
                 self.sessions += 1;
-                let session = format!("fake-session-{}", self.sessions);
+                // Unique across runs, so a test can tell a resumed session from a new one.
+                let session = format!("fake-session-{}-{}", std::process::id(), self.sessions);
                 reply(
                     &id,
                     &AgentResponse::NewSessionResponse(NewSessionResponse::new(session)),
+                );
+            }
+            ClientRequest::LoadSessionRequest(load) => {
+                self.started(load.cwd);
+                update(
+                    &load.session_id,
+                    SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
+                        TextContent::new(REPLAYED),
+                    ))),
+                );
+                reply(
+                    &id,
+                    &AgentResponse::LoadSessionResponse(LoadSessionResponse::new()),
+                );
+            }
+            ClientRequest::ResumeSessionRequest(resume) => {
+                self.started(resume.cwd);
+                reply(
+                    &id,
+                    &AgentResponse::ResumeSessionResponse(ResumeSessionResponse::new()),
                 );
             }
             ClientRequest::PromptRequest(prompt) => self.prompt(id, &prompt),
@@ -121,6 +163,12 @@ impl<L: Iterator<Item = std::io::Result<String>>> Agent<L> {
                 "error": { "code": -32601, "message": "not supported by the fake agent" },
             })),
         }
+    }
+
+    /// Works in `cwd` from now on, and lets a test check that stopping the daemon stopped it.
+    fn started(&mut self, cwd: PathBuf) {
+        self.cwd = cwd;
+        let _ = std::fs::write(self.cwd.join(PID_FILE), std::process::id().to_string());
     }
 
     fn prompt(&mut self, id: RequestId, prompt: &PromptRequest) {
@@ -154,6 +202,20 @@ impl<L: Iterator<Item = std::io::Result<String>>> Agent<L> {
             "write" => {
                 let (path, contents) = rest.split_once(' ').unwrap_or((rest, ""));
                 self.write(session, Path::new(path), contents);
+                StopReason::EndTurn
+            }
+            "whoami" => {
+                let texts = prompt
+                    .prompt
+                    .iter()
+                    .filter(|block| matches!(block, ContentBlock::Text(_)))
+                    .count();
+                update(
+                    session,
+                    SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
+                        TextContent::new(format!("{session} {texts}")),
+                    ))),
+                );
                 StopReason::EndTurn
             }
             "linger" => {
