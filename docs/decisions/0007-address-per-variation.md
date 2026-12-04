@@ -1,6 +1,6 @@
 # 0007 Each variation gets its own address
 
-Status: accepted, 2026-12-01
+Status: accepted, 2026-12-01. The proxy is replaced for now by hostnames alone; see 0037.
 
 ## Context
 
