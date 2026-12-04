@@ -77,6 +77,14 @@ impl Running {
         self.seen.extend(platform::descendants(self.child.id()));
     }
 
+    /// The memory the whole tree holds now, including descendants that left its group.
+    ///
+    /// # Errors
+    /// If the operating system will not report its processes.
+    pub fn memory(&self) -> Result<u64, crate::resources::ResourceError> {
+        crate::resources::tree_memory(self.child.id(), &self.seen)
+    }
+
     /// Whether the tree's first process has exited.
     pub fn has_exited(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(Some(_)))

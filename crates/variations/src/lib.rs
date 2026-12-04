@@ -12,6 +12,7 @@ mod id;
 mod platform;
 mod processes;
 mod recipe;
+mod resources;
 mod store;
 #[cfg(test)]
 mod testing;
@@ -21,4 +22,5 @@ pub use copies::{Copies, CopyError, Recovery};
 pub use env::{EnvCopy, EnvError, copy_env};
 pub use processes::{ProcessError, Processes, Running, Spec, Stopped};
 pub use recipe::{Framework, PORT_PLACEHOLDER, RECIPE_FILE, Recipe, RecipeError, Service};
+pub use resources::{Machine, ResourceError, estimate, tree_memory};
 pub use store::{CopyRecord, CopyState, ProcessRecord, Store, StoreError};
