@@ -8,14 +8,22 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OptionalExtension, params};
 
 /// Each entry upgrades the schema by one version. Entries are never edited once released.
-const MIGRATIONS: &[&str] = &["CREATE TABLE copies (
+const MIGRATIONS: &[&str] = &[
+    "CREATE TABLE copies (
         id TEXT PRIMARY KEY,
         repo TEXT NOT NULL,
         path TEXT NOT NULL UNIQUE,
         base TEXT NOT NULL,
         state TEXT NOT NULL CHECK (state IN ('creating', 'ready', 'removing')),
         created_at INTEGER NOT NULL
-    );"];
+    );",
+    "CREATE TABLE processes (
+        id TEXT PRIMARY KEY,
+        leader INTEGER NOT NULL,
+        program TEXT NOT NULL,
+        started_at INTEGER NOT NULL
+    );",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CopyState {
@@ -164,6 +172,59 @@ impl Store {
         )?;
         let rows = statement.query_map([], row_to_parts)?;
         rows.map(|row| record_from_parts(row?)).collect()
+    }
+}
+
+/// A process tree the daemon started, recorded so a crash cannot leave it running unnoticed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessRecord {
+    pub id: String,
+    /// The tree's first process: its process group on macOS and Linux.
+    pub leader: u32,
+    /// The program's file name, to tell our leftover from a process that later reused the id.
+    pub program: String,
+    pub started_at_ms: i64,
+}
+
+impl Store {
+    /// # Errors
+    /// If the database cannot be written.
+    pub fn insert_process(&self, process: &ProcessRecord) -> Result<(), StoreError> {
+        self.connection.execute(
+            "INSERT INTO processes (id, leader, program, started_at) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                process.id,
+                process.leader,
+                process.program,
+                process.started_at_ms
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// # Errors
+    /// If the database cannot be written.
+    pub fn delete_process(&self, id: &str) -> Result<(), StoreError> {
+        self.connection
+            .execute("DELETE FROM processes WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    /// # Errors
+    /// If the database cannot be read.
+    pub fn processes(&self) -> Result<Vec<ProcessRecord>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, leader, program, started_at FROM processes ORDER BY started_at, id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(ProcessRecord {
+                id: row.get(0)?,
+                leader: row.get(1)?,
+                program: row.get(2)?,
+                started_at_ms: row.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 }
 

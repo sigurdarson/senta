@@ -10,5 +10,10 @@ license.workspace = true
 getrandom.workspace = true
 rusqlite.workspace = true
 
+process-wrap.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
 [lints]
 workspace = true
