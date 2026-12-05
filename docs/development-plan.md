@@ -72,7 +72,7 @@ These are settled unless a decision record says otherwise.
 
 Each phase ends with exit criteria. Do not start a phase until the previous one meets them.
 
-**Current phase: Phase 3, agent sessions.** Phase 0 met its exit criteria on 2026-12-02, Phase 1 on 2026-12-03, and Phase 2 on 2026-12-04.
+**Current phase: Phase 4, the solo product, canvas closed.** Phase 0 met its exit criteria on 2026-12-02, Phase 1 on 2026-12-03, Phase 2 on 2026-12-04, and Phase 3 on 2026-12-05.
 
 ### Phase 0: Foundation
 
@@ -133,6 +133,8 @@ Each phase ends with exit criteria. Do not start a phase until the previous one 
 - An early, functional interface: a list of variations and each agent's live transcript, so Phase 3's work can be seen and used as it is built. Phase 4 grows from it. This is the first real interface, so React arrives here (0024).
 
 **Exit:** several agents run in parallel on a fixture. Any turn can be undone. Closing and reopening the interface loses nothing.
+
+**Status:** complete, 2026-12-05. The decisions are in records 0040 to 0048, and the exit test runs with Phase 2's in its own CI step. Claude was checked by hand through the daemon. Four things are left for later phases: snapshots after a person's own edits come with those edits in Phase 4; an agent decides itself when to ask for permission, so the daemon's rule (0042) covers only what it asks, which Phase 6's declared limits should revisit; output from development servers is still discarded; and a fork does not carry the agent's conversation (0047).
 
 ### Phase 4: The solo product, canvas closed
 

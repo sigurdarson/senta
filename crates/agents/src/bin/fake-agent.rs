@@ -4,6 +4,7 @@
 //! - `say <text>` streams the text back as two message chunks.
 //! - `write <path> <text>` asks permission to edit the path, and writes the text there if allowed.
 //! - `wait` does nothing until the turn is cancelled.
+//! - `sleep <milliseconds>` ends the turn after that long, as a slow agent would.
 //! - `linger` makes it keep running after its input closes, as a stuck agent would, so a test can
 //!   check that it is stopped rather than left to exit on its own.
 //! - `whoami` says which session the prompt was for, and how many texts the prompt held.
@@ -220,6 +221,11 @@ impl<L: Iterator<Item = std::io::Result<String>>> Agent<L> {
             }
             "linger" => {
                 self.linger = true;
+                StopReason::EndTurn
+            }
+            "sleep" => {
+                let ms = rest.trim().parse().unwrap_or(0);
+                std::thread::sleep(std::time::Duration::from_millis(ms));
                 StopReason::EndTurn
             }
             "wait" => {
