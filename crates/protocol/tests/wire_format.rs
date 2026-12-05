@@ -1,8 +1,8 @@
 //! The JSON on the wire is the contract with every client. These tests pin it.
 
 use protocol::{
-    ClientMessage, DaemonMessage, PROTOCOL_VERSION, RejectReason, Session, Snapshot, Token,
-    ToolStatus, TranscriptEntry, TurnOutcome,
+    ChangeKind, ClientMessage, DaemonMessage, FileChange, PROTOCOL_VERSION, Preview, Promoted,
+    RejectReason, Session, Snapshot, Token, ToolStatus, TranscriptEntry, TurnOutcome,
 };
 use serde_json::{Value, json};
 
@@ -59,15 +59,24 @@ fn session_events() -> Result<(), serde_json::Error> {
                 busy: false,
                 active: true,
                 forked_from: None,
+                preview: Preview::Running {
+                    url: "http://abc.localhost:4000/".into(),
+                },
                 snapshots: vec![Snapshot {
                     id: "c0".into(),
                     label: "start".into(),
+                    kept: Some("good".into()),
+                    promoted: Some(Promoted {
+                        branch: "me/good".into(),
+                        url: None,
+                    }),
                 }],
             },
         },
         &json!({ "type": "sessionStarted", "request": 7, "session": {
             "id": "abc", "agent": "claude", "project": "/p", "base": "main", "busy": false, "active": true, "forkedFrom": null,
-            "snapshots": [{ "id": "c0", "label": "start" }] } }),
+            "preview": { "type": "running", "url": "http://abc.localhost:4000/" },
+            "snapshots": [{ "id": "c0", "label": "start", "kept": "good", "promoted": { "branch": "me/good", "url": null } }] } }),
     )?;
     round_trip(
         &DaemonMessage::Transcript {
@@ -90,6 +99,31 @@ fn session_events() -> Result<(), serde_json::Error> {
             },
         },
         &json!({ "type": "turnEnded", "session": "abc", "outcome": { "type": "failed", "reason": "gone" } }),
+    )
+}
+
+#[test]
+fn changes() -> Result<(), serde_json::Error> {
+    round_trip(
+        &DaemonMessage::Changes {
+            request: 4,
+            session: "abc".into(),
+            from: "c0".into(),
+            to: "c1".into(),
+            files: vec![FileChange {
+                path: "b.txt".into(),
+                old_path: Some("a.txt".into()),
+                kind: ChangeKind::Renamed,
+                additions: 1,
+                deletions: 0,
+                binary: false,
+                patch: "+x".into(),
+                truncated: false,
+            }],
+        },
+        &json!({ "type": "changes", "request": 4, "session": "abc", "from": "c0", "to": "c1",
+            "files": [{ "path": "b.txt", "oldPath": "a.txt", "kind": "renamed", "additions": 1,
+            "deletions": 0, "binary": false, "patch": "+x", "truncated": false }] }),
     )
 }
 

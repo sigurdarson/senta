@@ -33,6 +33,15 @@ const MIGRATIONS: &[&str] = &[
         created_at INTEGER NOT NULL
     );",
     "ALTER TABLE sessions ADD COLUMN forked_from TEXT;",
+    "CREATE TABLE kept (
+        session TEXT NOT NULL REFERENCES sessions (id) ON DELETE CASCADE,
+        snapshot TEXT NOT NULL,
+        name TEXT NOT NULL,
+        kept_at INTEGER NOT NULL,
+        PRIMARY KEY (session, snapshot)
+    );",
+    "ALTER TABLE kept ADD COLUMN promoted_branch TEXT;
+     ALTER TABLE kept ADD COLUMN promoted_url TEXT;",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -323,6 +332,82 @@ impl Store {
     }
 }
 
+/// A point a person marked as worth keeping: one of a session's snapshots, with their name for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptPoint {
+    pub snapshot: String,
+    pub name: String,
+    pub kept_at_ms: i64,
+    /// The branch it was promoted to, once it is (decision 0054).
+    pub promoted_branch: Option<String>,
+    /// Its pull request, once one is open.
+    pub promoted_url: Option<String>,
+}
+
+impl Store {
+    /// Marks a snapshot of a session as kept, or renames it if it already is.
+    ///
+    /// # Errors
+    /// If the database cannot be written, or there is no such session.
+    pub fn keep(&self, session: &str, point: &KeptPoint) -> Result<(), StoreError> {
+        self.connection.execute(
+            "INSERT INTO kept (session, snapshot, name, kept_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (session, snapshot) DO UPDATE SET name = excluded.name",
+            params![session, point.snapshot, point.name, point.kept_at_ms],
+        )?;
+        Ok(())
+    }
+
+    /// Records where a kept point was promoted to.
+    ///
+    /// # Errors
+    /// If the database cannot be written.
+    pub fn set_promoted(
+        &self,
+        session: &str,
+        snapshot: &str,
+        branch: &str,
+        url: Option<&str>,
+    ) -> Result<(), StoreError> {
+        self.connection.execute(
+            "UPDATE kept SET promoted_branch = ?1, promoted_url = ?2 WHERE session = ?3 AND snapshot = ?4",
+            params![branch, url, session, snapshot],
+        )?;
+        Ok(())
+    }
+
+    /// # Errors
+    /// If the database cannot be written.
+    pub fn unkeep(&self, session: &str, snapshot: &str) -> Result<(), StoreError> {
+        self.connection.execute(
+            "DELETE FROM kept WHERE session = ?1 AND snapshot = ?2",
+            params![session, snapshot],
+        )?;
+        Ok(())
+    }
+
+    /// A session's kept points, oldest first.
+    ///
+    /// # Errors
+    /// If the database cannot be read.
+    pub fn kept(&self, session: &str) -> Result<Vec<KeptPoint>, StoreError> {
+        let mut statement = self.connection.prepare(
+            "SELECT snapshot, name, kept_at, promoted_branch, promoted_url
+             FROM kept WHERE session = ?1 ORDER BY kept_at, snapshot",
+        )?;
+        let rows = statement.query_map(params![session], |row| {
+            Ok(KeptPoint {
+                snapshot: row.get(0)?,
+                name: row.get(1)?,
+                kept_at_ms: row.get(2)?,
+                promoted_branch: row.get(3)?,
+                promoted_url: row.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+}
+
 type Parts = (String, String, String, String, String, i64);
 
 fn row_to_parts(row: &rusqlite::Row<'_>) -> rusqlite::Result<Parts> {
@@ -448,6 +533,59 @@ mod tests {
         );
         store.delete_copy("a").unwrap();
         assert_eq!(store.sessions().unwrap(), []);
+    }
+
+    #[test]
+    fn kept_points_belong_to_their_session_and_go_with_it() {
+        let dir = TempDir::new("store-kept");
+        let store = Store::open(&dir.path().join("state.sqlite")).unwrap();
+        store.insert_copy(&record("a")).unwrap();
+        store
+            .insert_session(&SessionRecord {
+                id: "a".into(),
+                agent: "fake".into(),
+                project: "/repo".into(),
+                base: "HEAD".into(),
+                agent_session: None,
+                turns: 0,
+                created_at_ms: 1,
+                forked_from: None,
+            })
+            .unwrap();
+        let point = |snapshot: &str, name: &str, at| KeptPoint {
+            snapshot: snapshot.into(),
+            name: name.into(),
+            kept_at_ms: at,
+            promoted_branch: None,
+            promoted_url: None,
+        };
+        assert!(
+            store.keep("nope", &point("c1", "x", 1)).is_err(),
+            "only for a session"
+        );
+        store.keep("a", &point("c1", "first try", 1)).unwrap();
+        store.keep("a", &point("c2", "header works", 2)).unwrap();
+        store.keep("a", &point("c1", "renamed", 3)).unwrap();
+        assert_eq!(
+            store.kept("a").unwrap(),
+            [point("c1", "renamed", 1), point("c2", "header works", 2)]
+        );
+        store.unkeep("a", "c1").unwrap();
+        assert_eq!(store.kept("a").unwrap(), [point("c2", "header works", 2)]);
+        store
+            .set_promoted(
+                "a",
+                "c2",
+                "me/header-works",
+                Some("https://example.invalid/pull/1"),
+            )
+            .unwrap();
+        assert_eq!(
+            store.kept("a").unwrap()[0].promoted_url.as_deref(),
+            Some("https://example.invalid/pull/1")
+        );
+        store.delete_copy("a").unwrap();
+        assert_eq!(store.kept("a").unwrap(), []);
     }
 
     #[test]

@@ -6,9 +6,9 @@ export type Token = string;
 
 export type DaemonReady = { port: number, token: Token, };
 
-export type ClientMessage = { "type": "hello", token: Token, protocolVersion: number, } | { "type": "stop" } | { "type": "startSession", request: number, project: string, base: string, agent: string, } | { "type": "prompt", request: number, session: string, text: string, } | { "type": "cancel", request: number, session: string, } | { "type": "discard", request: number, session: string, } | { "type": "history", request: number, session: string, } | { "type": "fork", request: number, session: string, snapshot: string, } | { "type": "restore", request: number, session: string, snapshot: string, };
+export type ClientMessage = { "type": "hello", token: Token, protocolVersion: number, } | { "type": "stop" } | { "type": "startSession", request: number, project: string, base: string, agent: string, } | { "type": "prompt", request: number, session: string, text: string, } | { "type": "cancel", request: number, session: string, } | { "type": "discard", request: number, session: string, } | { "type": "startPreview", request: number, session: string, } | { "type": "stopPreview", request: number, session: string, } | { "type": "changes", request: number, session: string, from: string, to: string, } | { "type": "openTerminal", request: number, session: string, cols: number, rows: number, } | { "type": "terminalInput", terminal: string, data: string, } | { "type": "resizeTerminal", terminal: string, cols: number, rows: number, } | { "type": "attachTerminal", request: number, terminal: string, } | { "type": "closeTerminal", request: number, terminal: string, } | { "type": "keep", request: number, session: string, snapshot: string | null, name: string, } | { "type": "promote", request: number, session: string, snapshot: string, title: string, body: string, } | { "type": "unkeep", request: number, session: string, snapshot: string, } | { "type": "history", request: number, session: string, } | { "type": "fork", request: number, session: string, snapshot: string, } | { "type": "restore", request: number, session: string, snapshot: string, };
 
-export type DaemonMessage = { "type": "welcome", protocolVersion: number, daemonVersion: string, } | { "type": "rejected", reason: RejectReason, } | { "type": "state", agents: Array<string>, sessions: Array<Session>, } | { "type": "failed", request: number, reason: string, } | { "type": "sessionStarted", request: number, session: Session, } | { "type": "transcript", session: string, index: number, entry: TranscriptEntry, } | { "type": "history", request: number, session: string, entries: Array<TranscriptEntry>, } | { "type": "turnEnded", session: string, outcome: TurnOutcome, } | { "type": "sessionEnded", session: string, reason: string, } | { "type": "sessionChanged", session: Session, } | { "type": "snapshot", session: string, snapshot: Snapshot, } | { "type": "restored", session: string, snapshot: string, };
+export type DaemonMessage = { "type": "welcome", protocolVersion: number, daemonVersion: string, } | { "type": "rejected", reason: RejectReason, } | { "type": "state", agents: Array<string>, sessions: Array<Session>, terminals: Array<TerminalInfo>, } | { "type": "terminalOpened", request: number, terminal: TerminalInfo, } | { "type": "terminalOutput", terminal: string, data: string, } | { "type": "terminalAttached", request: number, terminal: string, data: string, } | { "type": "terminalClosed", terminal: string, session: string, } | { "type": "failed", request: number, reason: string, } | { "type": "sessionStarted", request: number, session: Session, } | { "type": "transcript", session: string, index: number, entry: TranscriptEntry, } | { "type": "history", request: number, session: string, entries: Array<TranscriptEntry>, } | { "type": "turnEnded", session: string, outcome: TurnOutcome, } | { "type": "sessionEnded", session: string, reason: string, } | { "type": "sessionChanged", session: Session, } | { "type": "changes", request: number, session: string, from: string, to: string, files: Array<FileChange>, } | { "type": "snapshot", session: string, snapshot: Snapshot, } | { "type": "restored", session: string, snapshot: string, };
 
 export type RejectReason = { "type": "invalidToken" } | { "type": "unsupportedProtocolVersion", supported: number, } | { "type": "expectedHello" };
 
@@ -27,11 +27,49 @@ active: boolean,
  */
 forkedFrom: string | null, 
 /**
+ * Whether the project runs in its copy, to be seen (decision 0049).
+ */
+preview: Preview, 
+/**
  * Its snapshots, oldest first. The first is the copy as the session started.
  */
 snapshots: Array<Snapshot>, };
 
-export type Snapshot = { id: string, label: string, };
+export type Snapshot = { id: string, label: string, 
+/**
+ * The person's name for it, if they marked it as a point worth keeping (decision 0053).
+ */
+kept: string | null, 
+/**
+ * Where it was promoted to, if it was (decision 0054).
+ */
+promoted: Promoted | null, };
+
+export type Preview = { "type": "stopped" } | { "type": "starting" } | { "type": "running", url: string, } | { "type": "failed", reason: string, };
+
+export type TerminalInfo = { id: string, session: string, };
+
+export type Promoted = { branch: string, url: string | null, };
+
+export type FileChange = { path: string, 
+/**
+ * Where it was before, if it was renamed.
+ */
+oldPath: string | null, kind: ChangeKind, additions: number, deletions: number, 
+/**
+ * Whether its content is not text, in which case it has no patch.
+ */
+binary: boolean, 
+/**
+ * The change as a unified diff, possibly cut short.
+ */
+patch: string, 
+/**
+ * Whether the patch was cut short because the change is very large.
+ */
+truncated: boolean, };
+
+export type ChangeKind = "added" | "modified" | "deleted" | "renamed";
 
 export type TranscriptEntry = { "type": "prompt", text: string, } | { "type": "agentText", text: string, } | { "type": "agentThought", text: string, } | { "type": "toolCall", id: string, title: string, status: ToolStatus, } | { "type": "toolCallUpdate", id: string, title: string | null, status: ToolStatus | null, } | { "type": "permission", toolCall: string, title: string | null, allowed: boolean, };
 

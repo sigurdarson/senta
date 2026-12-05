@@ -6,12 +6,20 @@ import {
   spawn,
   type ChildProcessByStdio,
 } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { test } from "node:test";
+import { askToTerminate } from "./platform.ts";
 import {
   PROTOCOL_VERSION,
   type ClientMessage,
@@ -22,8 +30,8 @@ import {
 const repoRoot = join(import.meta.dirname, "..", "..", "..");
 const SECRET = "sk-round-trip-0123456789abcdef";
 
-/** Builds the fake agent (decision 0042) and returns where cargo put it, on any platform. */
-function buildFakeAgent(): string {
+/** Builds a program and returns where cargo put it, on any platform. */
+function built(pkg: string, name: string): string {
   const output = execFileSync(
     "cargo",
     [
@@ -31,9 +39,9 @@ function buildFakeAgent(): string {
       "--quiet",
       "--locked",
       "--package",
-      "agents",
+      pkg,
       "--bin",
-      "fake-agent",
+      name,
       "--message-format=json",
     ],
     { encoding: "utf8" },
@@ -49,19 +57,25 @@ function buildFakeAgent(): string {
       typeof message.target === "object" &&
       message.target !== null &&
       "name" in message.target &&
-      message.target.name === "fake-agent"
+      message.target.name === name
     ) {
       return message.executable;
     }
   }
-  throw new Error("cargo did not report where it built the fake agent");
+  throw new Error(`cargo did not report where it built ${name}`);
 }
 
 // Each daemon's data goes in a temporary folder, removed after the test, never the real one.
 const dataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-"));
 const idleDataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-idle-"));
+const previewDataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-preview-"));
+const signalDataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-signal-"));
 const restartDataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-restart-"));
-const fakeAgent = buildFakeAgent();
+// Built before any test runs, so compiling never counts against a test's time limit, and the
+// daemon is started itself rather than through cargo, so signals reach it.
+const daemonProgram = built("daemon", "daemon");
+// The fake agent (decision 0042).
+const fakeAgent = built("agents", "fake-agent");
 const started: ChildProcessByStdio<null, Readable, null>[] = [];
 
 function startDaemon(folder: string, ...extra: string[]) {
@@ -73,25 +87,11 @@ function startDaemonWith(
   folder: string,
   ...extra: string[]
 ) {
-  const child = spawn(
-    "cargo",
-    [
-      "run",
-      "--quiet",
-      "--locked",
-      "--package",
-      "daemon",
-      "--",
-      "--data-dir",
-      folder,
-      ...extra,
-    ],
-    {
-      stdio: ["ignore", "pipe", "inherit"],
-      // A secret the daemon must never show or store (decision 0045).
-      env: { ...process.env, SENTA_ROUND_TRIP_API_KEY: SECRET, ...environment },
-    },
-  );
+  const child = spawn(daemonProgram, ["--data-dir", folder, ...extra], {
+    stdio: ["ignore", "pipe", "inherit"],
+    // A secret the daemon must never show or store (decision 0045).
+    env: { ...process.env, SENTA_ROUND_TRIP_API_KEY: SECRET, ...environment },
+  });
   started.push(child);
   const exited = new Promise<number | null>((resolve) => {
     child.once("exit", (code) => {
@@ -255,7 +255,13 @@ async function welcomed(at: DaemonReady): Promise<WebSocket> {
   return socket;
 }
 
-const daemon = startDaemon(dataDir, "--agent", `fake=${fakeAgent}`);
+const github = fakeGitHub();
+const daemon = startDaemon(
+  dataDir,
+  "--agent",
+  `fake=${fakeAgent}`,
+  ...github.program,
+);
 const connectionFile = join(dataDir, "daemon.json");
 let ready: DaemonReady | undefined;
 
@@ -430,6 +436,47 @@ await test(
       ["turn 3"],
     );
     assert.ok(existsSync(join(copy, "senta-round-trip.txt")));
+
+    // What changed is listed file by file, with the session's secrets redacted.
+    const leak = await turn(32, `write leak.txt key ${SECRET}`);
+    const latest = leak.snapshots[0];
+    const first = session.snapshots[0];
+    assert.ok(latest !== undefined && first !== undefined);
+    send(socket, {
+      type: "changes",
+      request: 33,
+      session: id,
+      from: first.id,
+      to: latest.id,
+    });
+    // The fake agent's own process-id file is a change too; it is not what this checks.
+    const files = (
+      await until("changes", (m) => m.request === 33)
+    ).message.files.filter((file) => file.path !== "fake-agent.pid");
+    assert.deepEqual(
+      files.map((file) => [file.path, file.kind, file.additions]),
+      [
+        ["leak.txt", "added", 1],
+        ["senta-round-trip.txt", "added", 1],
+      ],
+    );
+    assert.match(files[1]?.patch ?? "", /\+inside/);
+    assert.match(files[0]?.patch ?? "", /\[redacted\]/);
+    assert.ok(
+      !JSON.stringify(files).includes(SECRET),
+      "no secret in what is shown",
+    );
+    send(socket, {
+      type: "changes",
+      request: 34,
+      session: id,
+      from: "nope",
+      to: latest.id,
+    });
+    assert.match(
+      (await until("failed", (m) => m.request === 34)).message.reason,
+      /no snapshot/,
+    );
     const outside = await turn(5, "write ../senta-round-trip.txt outside");
     assert.ok(
       outside.entries.some(
@@ -567,9 +614,362 @@ await test(
   },
 );
 
+/** A tiny project: a recipe that runs a server showing message.txt, which ends at /exit. */
+function previewProject(): string {
+  const project = join(previewDataDir, "project");
+  if (existsSync(project)) {
+    return project;
+  }
+  mkdirSync(project, { recursive: true });
+  const files: Record<string, string> = {
+    "senta.json": JSON.stringify({
+      version: 1,
+      install: null,
+      services: { web: { command: ["node", "server.mjs", "{port}"] } },
+    }),
+    "server.mjs": [
+      'import { createServer } from "node:http";',
+      'import { readFileSync } from "node:fs";',
+      "createServer((request, response) => {",
+      '  if (request.url === "/exit") process.exit(3);',
+      '  response.end(readFileSync("message.txt", "utf8"));',
+      '}).listen(Number(process.argv[2]), "127.0.0.1");',
+    ].join("\n"),
+    "message.txt": "first",
+  };
+  for (const [name, text] of Object.entries(files)) {
+    writeFileSync(join(project, name), text);
+  }
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: project, encoding: "utf8" });
+  git("init", "--quiet", "--initial-branch=main");
+  // The person's identity, which promotion commits as.
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.invalid");
+  git("add", ".");
+  git("commit", "--quiet", "--message", "Preview project");
+  // A remote of its own, as a project on GitHub would have.
+  const remote = join(previewDataDir, "remote.git");
+  execFileSync("git", ["init", "--quiet", "--bare", remote]);
+  git("remote", "add", "origin", remote);
+  git("push", "--quiet", "origin", "main");
+  execFileSync("git", ["symbolic-ref", "HEAD", "refs/heads/main"], {
+    cwd: remote,
+  });
+  return project;
+}
+
+/**
+ * A stand-in for the GitHub command-line tool: it says who is signed in, and for a pull request it
+ * records what it was asked and answers with an address.
+ */
+function fakeGitHub(): { program: string[]; asked: string } {
+  const script = join(previewDataDir, "fake-gh.mjs");
+  const asked = join(previewDataDir, "fake-gh-asked.json");
+  writeFileSync(
+    script,
+    [
+      'import { writeFileSync } from "node:fs";',
+      "const args = process.argv.slice(2);",
+      'if (args[0] === "api") { console.log("tester"); process.exit(0); }',
+      `writeFileSync(${JSON.stringify(asked)}, JSON.stringify(args));`,
+      'console.log("https://github.com/example/project/pull/7");',
+    ].join("\n"),
+  );
+  return { program: ["--gh", "node", "--gh", script], asked };
+}
+
+/** What the preview answers, asked at 127.0.0.1 rather than its own hostname. */
+async function shown(url: string, path = "/"): Promise<string> {
+  const at = new URL(path, url);
+  at.hostname = "127.0.0.1";
+  const response = await fetch(at);
+  return response.text();
+}
+
 await test(
-  "a stop from a welcomed client stops the daemon and its agents, and removes its connection file",
-  { timeout: 10_000 },
+  "a session's project runs as a preview, follows the agent's edits, and stops cleanly",
+  { timeout: 120_000 },
+  async () => {
+    assert.ok(ready !== undefined);
+    const project = previewProject();
+    const { socket, until } = await client(ready);
+    send(socket, {
+      type: "startSession",
+      request: 70,
+      project,
+      base: "HEAD",
+      agent: "fake",
+    });
+    const { session } = (await until("sessionStarted", (m) => m.request === 70))
+      .message;
+    assert.deepEqual(session.preview, { type: "stopped" });
+    const preview = (type: string) =>
+      until(
+        "sessionChanged",
+        (m) => m.session.id === session.id && m.session.preview.type === type,
+      ).then(({ message }) => message.session.preview);
+
+    send(socket, { type: "startPreview", request: 71, session: session.id });
+    await preview("starting");
+    const running = await preview("running");
+    assert.ok(running.type === "running");
+    assert.match(
+      running.url,
+      new RegExp(`^http://${session.id}\\.localhost:\\d+/$`),
+    );
+    assert.equal(await shown(running.url), "first");
+    send(socket, { type: "startPreview", request: 72, session: session.id });
+    assert.match(
+      (await until("failed", (m) => m.request === 72)).message.reason,
+      /already running/,
+    );
+
+    await prompted(socket, until, session.id, "write message.txt second");
+    assert.equal(
+      await shown(running.url),
+      "second",
+      "it shows the agent's edit",
+    );
+
+    send(socket, { type: "stopPreview", request: 73, session: session.id });
+    await preview("stopped");
+    await assert.rejects(shown(running.url), "nothing answers once it stopped");
+
+    // A project that stops on its own is noticed, and reported.
+    send(socket, { type: "startPreview", request: 74, session: session.id });
+    const again = await preview("running");
+    assert.ok(again.type === "running");
+    await shown(again.url, "/exit").catch(() => "");
+    const failed = await preview("failed");
+    assert.deepEqual(failed, {
+      type: "failed",
+      reason: "the project stopped on its own",
+    });
+
+    // Discarding a session stops its preview.
+    send(socket, { type: "startPreview", request: 75, session: session.id });
+    const last = await preview("running");
+    assert.ok(last.type === "running");
+    send(socket, { type: "discard", request: 76, session: session.id });
+    await until("sessionEnded", (m) => m.session === session.id);
+    await assert.rejects(shown(last.url), "discarding stopped the preview");
+    socket.close();
+  },
+);
+
+await test(
+  "a kept point is promoted: one commit on a new branch, pushed, with a pull request",
+  { timeout: 60_000 },
+  async () => {
+    assert.ok(ready !== undefined);
+    const project = previewProject();
+    const { socket, until } = await client(ready);
+    send(socket, {
+      type: "startSession",
+      request: 110,
+      project,
+      base: "HEAD",
+      agent: "fake",
+    });
+    const { session } = (
+      await until("sessionStarted", (m) => m.request === 110)
+    ).message;
+    await prompted(
+      socket,
+      until,
+      session.id,
+      "write message.txt promoted text",
+    );
+    const start = session.snapshots[0];
+    assert.ok(start !== undefined);
+    send(socket, {
+      type: "promote",
+      request: 111,
+      session: session.id,
+      snapshot: start.id,
+      title: "Not kept",
+      body: "",
+    });
+    await assert.rejects(
+      until("sessionChanged", () => false),
+      /only a kept point/,
+    );
+    send(socket, {
+      type: "keep",
+      request: 112,
+      session: session.id,
+      snapshot: null,
+      name: "Message reads well",
+    });
+    const kept = (
+      await until("sessionChanged", (m) =>
+        m.session.snapshots.some((s) => s.kept !== null),
+      )
+    ).message.session.snapshots.find((s) => s.kept !== null);
+    assert.ok(kept !== undefined);
+    send(socket, {
+      type: "promote",
+      request: 113,
+      session: session.id,
+      snapshot: kept.id,
+      title: "Make the message read well",
+      body: "Promoted from a kept point.",
+    });
+    const promoted = (
+      await until("sessionChanged", (m) =>
+        m.session.snapshots.some((s) => s.promoted?.url != null),
+      )
+    ).message.session.snapshots.find((s) => s.id === kept.id)?.promoted;
+    assert.deepEqual(promoted, {
+      branch: "tester/message-reads-well",
+      url: "https://github.com/example/project/pull/7",
+    });
+    const remote = join(previewDataDir, "remote.git");
+    const show = (what: string) =>
+      execFileSync("git", ["show", what], { cwd: remote, encoding: "utf8" });
+    assert.equal(
+      show("tester/message-reads-well:message.txt"),
+      "promoted text",
+      "the kept point's files were pushed",
+    );
+    assert.match(
+      show("tester/message-reads-well~1:message.txt"),
+      /^first/,
+      "as one commit on the project's own history",
+    );
+    const asked: unknown = JSON.parse(readFileSync(github.asked, "utf8"));
+    assert.deepEqual(asked, [
+      "pr",
+      "create",
+      "--head",
+      "tester/message-reads-well",
+      "--base",
+      "main",
+      "--title",
+      "Make the message read well",
+      "--body",
+      "Promoted from a kept point.",
+    ]);
+    send(socket, { type: "discard", request: 114, session: session.id });
+    await until("sessionEnded", (m) => m.session === session.id);
+    socket.close();
+  },
+);
+
+await test(
+  "a terminal runs in a session's copy, echoes what is typed, and closes cleanly",
+  { timeout: 60_000 },
+  async () => {
+    assert.ok(ready !== undefined);
+    const { socket, until } = await client(ready);
+    send(socket, {
+      type: "startSession",
+      request: 90,
+      project: previewProject(),
+      base: "HEAD",
+      agent: "fake",
+    });
+    const { session } = (await until("sessionStarted", (m) => m.request === 90))
+      .message;
+    const open = async (request: number) => {
+      send(socket, {
+        type: "openTerminal",
+        request,
+        session: session.id,
+        cols: 80,
+        rows: 24,
+      });
+      return (await until("terminalOpened", (m) => m.request === request))
+        .message.terminal;
+    };
+    const terminal = await open(91);
+    assert.equal(terminal.session, session.id);
+    // Each line suits Unix shells or cmd; the one a shell does not know does no harm. The marker's
+    // value, which is the terminal's id, appears only in the shell's output, not in what was typed.
+    for (const line of [
+      "echo $SENTA_PROCESS_TREE",
+      "echo %SENTA_PROCESS_TREE%",
+    ]) {
+      send(socket, {
+        type: "terminalInput",
+        terminal: terminal.id,
+        data: `${line}\r`,
+      });
+    }
+    send(socket, {
+      type: "resizeTerminal",
+      terminal: terminal.id,
+      cols: 100,
+      rows: 30,
+    });
+    let printed = "";
+    const deadline = Date.now() + 30_000;
+    while (!printed.includes(terminal.id)) {
+      const left = deadline - Date.now();
+      const next = await Promise.race([
+        until("terminalOutput", (m) => m.terminal === terminal.id),
+        new Promise<undefined>((resolve) =>
+          setTimeout(
+            () => {
+              resolve(undefined);
+            },
+            Math.max(left, 0),
+          ),
+        ),
+      ]);
+      assert.ok(
+        next !== undefined,
+        `the terminal never printed its marker; it printed ${JSON.stringify(printed)}`,
+      );
+      const data = next.message.data;
+      // Windows asks where the cursor is as a terminal starts, and waits for the answer, which the
+      // window's terminal gives in the app.
+      if (data.includes("\u001b[6n")) {
+        send(socket, {
+          type: "terminalInput",
+          terminal: terminal.id,
+          data: "\u001b[1;1R",
+        });
+      }
+      printed += data;
+    }
+    send(socket, {
+      type: "attachTerminal",
+      request: 92,
+      terminal: terminal.id,
+    });
+    const attached = (await until("terminalAttached", (m) => m.request === 92))
+      .message.data;
+    assert.ok(
+      attached.includes(terminal.id),
+      "recent output is kept for later",
+    );
+
+    send(socket, {
+      type: "terminalInput",
+      terminal: terminal.id,
+      data: "exit\r",
+    });
+    await until("terminalClosed", (m) => m.terminal === terminal.id);
+    send(socket, {
+      type: "terminalInput",
+      terminal: terminal.id,
+      data: "too late\r",
+    });
+
+    // Discarding the session closes its terminals.
+    const second = await open(93);
+    send(socket, { type: "discard", request: 94, session: session.id });
+    await until("terminalClosed", (m) => m.terminal === second.id);
+    await until("sessionEnded", (m) => m.session === session.id);
+    socket.close();
+  },
+);
+
+await test(
+  "a stop from a welcomed client stops the daemon, its agents and previews, and removes its connection file",
+  { timeout: 30_000 },
   async () => {
     assert.ok(ready !== undefined);
     const socket = await connect(ready.port);
@@ -602,14 +1002,87 @@ await test(
       text: "linger",
     });
     await until("turnEnded");
+    // And a preview runs, which stopping the daemon must stop too.
+    send(socket, {
+      type: "startSession",
+      request: 12,
+      project: previewProject(),
+      base: "HEAD",
+      agent: "fake",
+    });
+    const previewed = (await until("sessionStarted", (m) => m.request === 12))
+      .message.session;
+    send(socket, { type: "startPreview", request: 13, session: previewed.id });
+    const { message } = await until(
+      "sessionChanged",
+      (m) =>
+        m.session.id === previewed.id && m.session.preview.type === "running",
+    );
+    assert.ok(message.session.preview.type === "running");
+    const url = message.session.preview.url;
+    assert.equal(await shown(url), "first");
     send(socket, { type: "stop" });
     assert.equal(await daemon.exited, 0);
     assert.ok(!existsSync(connectionFile));
+    await assert.rejects(shown(url), "stopping the daemon stopped the preview");
     const leaked = isAlive(pid);
     if (leaked) {
       process.kill(pid);
     }
     assert.ok(!leaked, "stopping the daemon stopped its agent");
+  },
+);
+
+await test(
+  "a daemon the system asks to stop stops its previews first, and nothing outlives it",
+  { timeout: 60_000 },
+  async () => {
+    const run = () => {
+      const child = spawn(
+        daemonProgram,
+        ["--data-dir", signalDataDir, "--agent", `fake=${fakeAgent}`],
+        { stdio: ["ignore", "pipe", "inherit"] },
+      );
+      started.push(child);
+      const exited = new Promise<number | null>((resolve) => {
+        child.once("exit", (code) => {
+          resolve(code);
+        });
+      });
+      return { child, exited, ready: readReady(child.stdout) };
+    };
+    const first = run();
+    const { socket, until } = await client(await first.ready);
+    send(socket, {
+      type: "startSession",
+      request: 80,
+      project: previewProject(),
+      base: "HEAD",
+      agent: "fake",
+    });
+    const { session } = (await until("sessionStarted")).message;
+    send(socket, { type: "startPreview", request: 81, session: session.id });
+    const { message } = await until(
+      "sessionChanged",
+      (m) => m.session.preview.type === "running",
+    );
+    assert.ok(message.session.preview.type === "running");
+    const url = message.session.preview.url;
+    assert.equal(await shown(url), "first");
+    assert.ok(first.child.pid !== undefined);
+    const asked = askToTerminate(first.child.pid);
+    const code = await first.exited;
+    if (asked) {
+      assert.equal(code, 0, "it stopped as asked rather than dying");
+      assert.ok(!existsSync(join(signalDataDir, "daemon.json")));
+      await assert.rejects(shown(url), "it stopped the preview before exiting");
+    }
+    // However it ended, nothing it ran survives the next start, which recovers what was left.
+    const second = run();
+    const again = await client(await second.ready);
+    send(again.socket, { type: "stop" });
+    assert.equal(await second.exited, 0);
+    await assert.rejects(shown(url), "nothing it ran outlives it");
   },
 );
 
@@ -685,6 +1158,67 @@ await test(
     const [agentSession, texts] = before.said.split(" ");
     assert.equal(texts, "1");
     await prompted(one.socket, one.until, session.id, "write resumed.txt kept");
+
+    // A point worth keeping: the copy as it is now, then renamed; an earlier one, then unmarked.
+    const keptNow = async (
+      request: number,
+      name: string,
+      snapshot: string | null,
+    ) => {
+      send(one.socket, {
+        type: "keep",
+        request,
+        session: session.id,
+        snapshot,
+        name,
+      });
+      return (
+        await one.until(
+          "sessionChanged",
+          (m) =>
+            m.session.id === session.id &&
+            m.session.snapshots.some((s) => s.kept === name.trim()),
+        )
+      ).message.session.snapshots;
+    };
+    const afterKeep = await keptNow(100, "  resumed file written  ", null);
+    const kept = afterKeep.find((s) => s.kept === "resumed file written");
+    assert.ok(kept !== undefined);
+    assert.equal(
+      kept.label,
+      "turn 2",
+      "nothing changed since the last turn, so it is kept",
+    );
+    await keptNow(101, "the good one", kept.id);
+    const start = afterKeep[0];
+    assert.ok(start !== undefined);
+    await keptNow(102, "the beginning", start.id);
+    send(one.socket, {
+      type: "unkeep",
+      request: 103,
+      session: session.id,
+      snapshot: start.id,
+    });
+    await one.until(
+      "sessionChanged",
+      (m) => m.session.snapshots[0]?.kept === null,
+    );
+    for (const [request, name, snapshot] of [
+      [104, "   ", null],
+      [105, "x", "nope"],
+    ] as const) {
+      send(one.socket, {
+        type: "keep",
+        request,
+        session: session.id,
+        snapshot,
+        name,
+      });
+      await assert.rejects(
+        one.until("sessionChanged", () => false),
+        /refused/,
+      );
+    }
     send(one.socket, { type: "stop" });
     assert.equal(await first.exited, 0);
 
@@ -695,6 +1229,13 @@ await test(
     assert.ok(back !== undefined, "the session is listed again");
     assert.equal(back.active, false);
     assert.ok(back.snapshots.some((s) => s.label === "turn 2"));
+    assert.deepEqual(
+      back.snapshots.flatMap((s) =>
+        s.kept === null ? [] : [[s.label, s.kept]],
+      ),
+      [["turn 2", "the good one"]],
+      "kept points survive a restart",
+    );
     send(two.socket, { type: "history", request: 2, session: session.id });
     const history = (await two.until("history")).message.entries;
     assert.ok(history.some((e) => e.type === "prompt" && e.text === "whoami"));
@@ -794,3 +1335,5 @@ for (const child of started) {
 rmSync(dataDir, { recursive: true, force: true });
 rmSync(idleDataDir, { recursive: true, force: true });
 rmSync(restartDataDir, { recursive: true, force: true });
+rmSync(signalDataDir, { recursive: true, force: true });
+rmSync(previewDataDir, { recursive: true, force: true });

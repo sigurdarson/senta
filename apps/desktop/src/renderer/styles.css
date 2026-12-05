@@ -195,3 +195,116 @@ textarea {
 .state.ready {
   color: #2e7d32;
 }
+
+.preview {
+  display: block;
+  width: 100%;
+  height: 420px;
+  margin-top: 8px;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 4px;
+  background: white;
+}
+
+.changes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.kind {
+  display: inline-block;
+  min-width: 72px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.8;
+}
+
+.patch {
+  margin: 4px 0 12px;
+  padding: 8px;
+  max-height: 40vh;
+  overflow: auto;
+  font-size: 12px;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  border-radius: 4px;
+}
+
+.patch .added {
+  color: #2e7d32;
+}
+
+.patch .removed {
+  color: #c62828;
+}
+
+.patch .hunk {
+  opacity: 0.6;
+}
+
+.counts {
+  opacity: 0.7;
+  margin-left: 8px;
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  padding-bottom: 6px;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  padding: 2px 8px;
+  background: none;
+  border: none;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+}
+
+.tab.chosen {
+  opacity: 1;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.tab-label,
+.tab-close {
+  background: none;
+  border: none;
+  color: inherit;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.terminal {
+  height: 50vh;
+  padding: 6px;
+  background: #121212;
+  border-radius: 4px;
+}
+
+.snapshots li.kept strong {
+  color: #e8a77a;
+}
+
+.detail-inline {
+  opacity: 0.6;
+  font-size: 12px;
+}
+
+.snapshots li {
+  flex-wrap: wrap;
+}
+
+.promote {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  margin: 6px 0 10px;
+}

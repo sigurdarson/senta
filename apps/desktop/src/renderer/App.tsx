@@ -39,9 +39,15 @@ export function App({ client, api }: { client: Client; api: Bridge }) {
               <SessionDetail
                 key={current.id}
                 client={client}
+                api={api}
                 session={current}
                 transcript={view.transcripts[current.id]}
                 outcome={view.outcomes[current.id]}
+                changes={view.changes[current.id]}
+                problems={view.problems.at(-1)?.request ?? 0}
+                terminals={view.terminals.filter(
+                  (terminal) => terminal.session === current.id,
+                )}
               />
             )}
           </div>

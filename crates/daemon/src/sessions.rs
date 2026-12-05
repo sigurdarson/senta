@@ -10,6 +10,9 @@
 //! the daemon restarts. If its agent is not running, the next prompt starts it again and resumes the
 //! agent's own session where the agent can.
 //!
+//! A session's project can also run in its copy, as a preview, to be seen as the agent changes it
+//! (decision 0049).
+//!
 //! The store, copies and process trees are used from blocking tasks, since git and process control
 //! block, and the daemon runs on a single thread.
 
@@ -26,11 +29,17 @@ use agents::acp::{
     ResumeSessionRequest, SessionId, SessionUpdate, StopReason, TextContent, ToolCallStatus,
 };
 use agents::{Incoming, Link, ProtocolVersion, permission};
-use protocol::{DaemonMessage, Session, Snapshot, ToolStatus, TranscriptEntry, TurnOutcome};
+use protocol::{
+    ChangeKind, DaemonMessage, FileChange, Preview, Promoted, Session, Snapshot, ToolStatus,
+    TranscriptEntry, TurnOutcome,
+};
 use tokio::sync::{broadcast, mpsc, watch};
-use variations::{Copies, Processes, Running, SessionRecord, Snapshots, Store, command_spec};
+use variations::{
+    Copies, KeptPoint, Limits, Processes, Running, SessionRecord, Snapshots, Store, command_spec,
+};
 
 use crate::Hold;
+use crate::terminals::Terminals;
 use crate::transcript::{self, Transcript};
 
 /// How long an agent has to start and open a session. Generous, because an agent installed through a
@@ -56,6 +65,23 @@ another agent did. You do not have that conversation. Look at the files to see w
 /// is sent the current state.
 const EVENT_BACKLOG: usize = 1024;
 
+/// The programs the daemon runs for people: the agents they can start, by name, and the GitHub
+/// command-line tool, each as a program and its first arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Programs {
+    pub agents: BTreeMap<String, Vec<String>>,
+    pub gh: Vec<String>,
+}
+
+impl Default for Programs {
+    fn default() -> Self {
+        Self {
+            agents: default_agents(),
+            gh: vec!["gh".to_owned()],
+        }
+    }
+}
+
 /// The agents a person can start, by name, as the command that starts each.
 pub fn default_agents() -> BTreeMap<String, Vec<String>> {
     // The adapter Claude's makers maintain (decision 0040). It is the person's own install.
@@ -76,6 +102,11 @@ struct Live {
     info: Session,
     copy: PathBuf,
     transcript: Shared<Transcript>,
+    /// The project running in the copy, while the preview runs.
+    preview: Option<Tree>,
+    /// Whether a preview is being prepared, even if it was stopped meanwhile. Installing cannot be
+    /// interrupted, so a new preview waits until it is done rather than install alongside it.
+    preparing: bool,
     /// Present while the agent runs.
     agent: Option<Agent>,
     /// The agent's own id for the session, kept so it can be resumed after the agent restarts.
@@ -94,14 +125,19 @@ type Answering = std::pin::Pin<Box<dyn std::future::Future<Output = agents::link
 
 pub struct Sessions {
     store: Arc<Mutex<Store>>,
+    /// Where the store is, so long work such as installing a preview's dependencies can use a
+    /// connection of its own rather than hold the shared one.
+    state_path: PathBuf,
     copies_dir: PathBuf,
     snapshots: Arc<Snapshots>,
     transcripts_dir: PathBuf,
     agents: BTreeMap<String, Vec<String>>,
+    gh: Vec<String>,
     live: Mutex<HashMap<String, Live>>,
     events: broadcast::Sender<DaemonMessage>,
     holds: Arc<watch::Sender<usize>>,
     closing: AtomicBool,
+    terminals: Arc<Terminals>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -127,20 +163,26 @@ fn secrets_for(project: &Path, copy: &Path) -> Vec<String> {
 impl Sessions {
     pub fn new(
         store: Store,
+        state_path: PathBuf,
         copies_dir: PathBuf,
         snapshots: Snapshots,
         transcripts_dir: PathBuf,
-        agents: BTreeMap<String, Vec<String>>,
+        programs: Programs,
         holds: Arc<watch::Sender<usize>>,
     ) -> Arc<Self> {
+        let store = Arc::new(Mutex::new(store));
+        let events = broadcast::Sender::new(EVENT_BACKLOG);
         Arc::new(Self {
-            store: Arc::new(Mutex::new(store)),
+            terminals: Terminals::new(Arc::clone(&store), events.clone()),
+            store,
+            state_path,
             copies_dir,
             snapshots: Arc::new(snapshots),
             transcripts_dir,
-            agents,
+            agents: programs.agents,
+            gh: programs.gh,
             live: Mutex::new(HashMap::new()),
-            events: broadcast::Sender::new(EVENT_BACKLOG),
+            events,
             holds,
             closing: AtomicBool::new(false),
         })
@@ -159,7 +201,22 @@ impl Sessions {
                 let Some(copy) = store.copy(&record.id).map_err(|e| e.to_string())? else {
                     continue;
                 };
-                let taken = snapshots.list(&record.id, &copy.path)?;
+                let kept = store.kept(&record.id).map_err(|e| e.to_string())?;
+                let taken: Vec<Snapshot> = snapshots
+                    .list(&record.id, &copy.path)?
+                    .into_iter()
+                    .map(|taken| {
+                        let mut shown = snapshot(taken);
+                        if let Some(point) = kept.iter().find(|point| point.snapshot == shown.id) {
+                            shown.kept = Some(point.name.clone());
+                            shown.promoted = point.promoted_branch.clone().map(|branch| Promoted {
+                                branch,
+                                url: point.promoted_url.clone(),
+                            });
+                        }
+                        shown
+                    })
+                    .collect();
                 let secrets = secrets_for(Path::new(&record.project), &copy.path);
                 let path = transcript::path(&transcripts_dir, &record.id);
                 let transcript = Transcript::open(&path, secrets)?;
@@ -179,7 +236,8 @@ impl Sessions {
                 busy: false,
                 active: false,
                 forked_from: record.forked_from,
-                snapshots: taken.into_iter().map(snapshot).collect(),
+                preview: Preview::Stopped,
+                snapshots: taken,
             };
             live.insert(
                 record.id,
@@ -187,6 +245,8 @@ impl Sessions {
                     info,
                     copy,
                     transcript: Arc::new(Mutex::new(transcript)),
+                    preview: None,
+                    preparing: false,
                     agent: None,
                     agent_session: record.agent_session,
                     turns: record.turns,
@@ -209,6 +269,7 @@ impl Sessions {
         DaemonMessage::State {
             agents: self.agents.keys().cloned().collect(),
             sessions,
+            terminals: self.terminals.list(),
         }
     }
 
@@ -239,6 +300,45 @@ impl Sessions {
         if let Some(session) = info {
             let _ = self.events.send(DaemonMessage::SessionChanged { session });
         }
+    }
+
+    /// What changed in a session's copy from snapshot `from` to snapshot `to`, redacted like its
+    /// transcript (decision 0051).
+    pub async fn changes(
+        &self,
+        session: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<Vec<FileChange>, String> {
+        let (copy, transcript) = {
+            let live = lock(&self.live);
+            let found = live
+                .get(session)
+                .ok_or_else(|| format!("no session {session}"))?;
+            (found.copy.clone(), Arc::clone(&found.transcript))
+        };
+        let snapshots = Arc::clone(&self.snapshots);
+        let (id, from, to) = (session.to_owned(), from.to_owned(), to.to_owned());
+        let changes = blocking(move || snapshots.changes(&id, &copy, &from, &to)).await?;
+        let transcript = lock(&transcript);
+        Ok(changes
+            .into_iter()
+            .map(|change| FileChange {
+                path: transcript.redact(&change.path),
+                old_path: change.old_path.map(|path| transcript.redact(&path)),
+                kind: match change.kind {
+                    variations::ChangeKind::Added => ChangeKind::Added,
+                    variations::ChangeKind::Modified => ChangeKind::Modified,
+                    variations::ChangeKind::Deleted => ChangeKind::Deleted,
+                    variations::ChangeKind::Renamed => ChangeKind::Renamed,
+                },
+                additions: change.additions,
+                deletions: change.deletions,
+                binary: change.binary,
+                patch: transcript.redact(&change.patch),
+                truncated: change.truncated,
+            })
+            .collect())
     }
 
     /// A session's transcript so far.
@@ -373,6 +473,7 @@ impl Sessions {
             busy: false,
             active: true,
             forked_from: forked_from.clone(),
+            preview: Preview::Stopped,
             snapshots: taken.into_iter().map(snapshot).collect(),
         };
         lock(&self.live).insert(
@@ -381,6 +482,8 @@ impl Sessions {
                 info: info.clone(),
                 copy: copy.path,
                 transcript,
+                preview: None,
+                preparing: false,
                 agent: Some(agent_process),
                 agent_session: Some(agent_session),
                 turns: 0,
@@ -639,6 +742,194 @@ impl Sessions {
         }
     }
 
+    /// Marks a snapshot as a point worth keeping, named `name` (decision 0053). Without one, the copy
+    /// as it is now is snapshotted first, unless nothing changed since the latest snapshot.
+    pub async fn keep(
+        &self,
+        session: &str,
+        target: Option<String>,
+        name: &str,
+    ) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("a kept point needs a name".to_owned());
+        }
+        if name.chars().count() > MAX_KEPT_NAME {
+            return Err(format!(
+                "a kept point's name can be at most {MAX_KEPT_NAME} characters"
+            ));
+        }
+        let target = match target {
+            Some(target) => target,
+            None => self.snapshot_now(session, name).await?,
+        };
+        {
+            let live = lock(&self.live);
+            let found = live
+                .get(session)
+                .ok_or_else(|| format!("no session {session}"))?;
+            if !found.info.snapshots.iter().any(|s| s.id == target) {
+                return Err(format!("no snapshot {target} in this session"));
+            }
+        }
+        let store = Arc::clone(&self.store);
+        let (id, point) = (
+            session.to_owned(),
+            KeptPoint {
+                snapshot: target.clone(),
+                name: name.to_owned(),
+                kept_at_ms: now_ms(),
+                promoted_branch: None,
+                promoted_url: None,
+            },
+        );
+        blocking(move || lock(&store).keep(&id, &point).map_err(|e| e.to_string())).await?;
+        if let Some(live) = lock(&self.live).get_mut(session)
+            && let Some(shown) = live.info.snapshots.iter_mut().find(|s| s.id == target)
+        {
+            shown.kept = Some(name.to_owned());
+        }
+        self.changed(session);
+        Ok(())
+    }
+
+    /// Snapshots a session's copy as it is now, for keeping. Returns the latest snapshot if nothing
+    /// changed since it.
+    async fn snapshot_now(&self, session: &str, name: &str) -> Result<String, String> {
+        let (copy, latest) = {
+            let live = lock(&self.live);
+            let found = live
+                .get(session)
+                .ok_or_else(|| format!("no session {session}"))?;
+            if found.info.busy {
+                return Err("a turn is running in this session; keep a snapshot instead".to_owned());
+            }
+            let latest = found
+                .info
+                .snapshots
+                .last()
+                .map(|s| s.id.clone())
+                .ok_or_else(|| "the session has no snapshot yet".to_owned())?;
+            (found.copy.clone(), latest)
+        };
+        let snapshots = Arc::clone(&self.snapshots);
+        let (id, label) = (session.to_owned(), format!("kept as {name}"));
+        let taken = blocking(move || snapshots.snapshot(&id, &copy, &label)).await?;
+        let Some(taken) = taken else {
+            return Ok(latest);
+        };
+        let id = taken.id.clone();
+        self.finish(session, Ok(vec![taken]));
+        Ok(id)
+    }
+
+    /// Promotes a kept point (decision 0054): one commit with its files on top of the session's
+    /// start, on a branch named after the person's GitHub login and the point's name, pushed, with a
+    /// pull request into the branch the session started from, or the remote's default branch.
+    pub async fn promote(
+        &self,
+        session: &str,
+        target: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<(), String> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err("a pull request needs a title".to_owned());
+        }
+        let (copy, project, base, name) = {
+            let live = lock(&self.live);
+            let found = live
+                .get(session)
+                .ok_or_else(|| format!("no session {session}"))?;
+            let name = found
+                .info
+                .snapshots
+                .iter()
+                .find(|s| s.id == target)
+                .and_then(|s| s.kept.clone())
+                .ok_or_else(|| "only a kept point can be promoted; keep it first".to_owned())?;
+            (
+                found.copy.clone(),
+                PathBuf::from(&found.info.project),
+                found.info.base.clone(),
+                name,
+            )
+        };
+        let snapshots = Arc::clone(&self.snapshots);
+        let gh = self.gh.clone();
+        let (id, at, title, body) = (
+            session.to_owned(),
+            target.to_owned(),
+            title.to_owned(),
+            body.trim().to_owned(),
+        );
+        let (branch, url) = blocking(move || {
+            let login = variations::github_login(&gh, &project)?;
+            let message = if body.is_empty() {
+                title.clone()
+            } else {
+                format!("{title}\n\n{body}")
+            };
+            let made = variations::make_branch(
+                &project,
+                &snapshots,
+                &id,
+                &copy,
+                &at,
+                (&login, &name),
+                &message,
+            )?;
+            if let Err(error) = variations::push(&project, &made.branch) {
+                variations::forget_branch(&project, &made.branch);
+                return Err(format!("could not push: {error}"));
+            }
+            let opened = variations::base_branch(&project, &base).and_then(|into| {
+                variations::open_pull_request(&gh, &project, &made.branch, &into, &title, &body)
+            });
+            Ok((made.branch, opened))
+        })
+        .await?;
+        let store = Arc::clone(&self.store);
+        let (id, at, recorded_branch) = (session.to_owned(), target.to_owned(), branch.clone());
+        let recorded_url = url.as_ref().ok().cloned();
+        blocking(move || {
+            lock(&store)
+                .set_promoted(&id, &at, &recorded_branch, recorded_url.as_deref())
+                .map_err(|e| e.to_string())
+        })
+        .await?;
+        if let Some(live) = lock(&self.live).get_mut(session)
+            && let Some(shown) = live.info.snapshots.iter_mut().find(|s| s.id == target)
+        {
+            shown.promoted = Some(Promoted {
+                branch: branch.clone(),
+                url: url.as_ref().ok().cloned(),
+            });
+        }
+        self.changed(session);
+        url.map(drop).map_err(|error| {
+            format!("{branch} was pushed, but the pull request could not be opened: {error}")
+        })
+    }
+
+    /// Takes the mark off a kept point. The snapshot stays.
+    pub async fn unkeep(&self, session: &str, target: &str) -> Result<(), String> {
+        if !lock(&self.live).contains_key(session) {
+            return Err(format!("no session {session}"));
+        }
+        let store = Arc::clone(&self.store);
+        let (id, at) = (session.to_owned(), target.to_owned());
+        blocking(move || lock(&store).unkeep(&id, &at).map_err(|e| e.to_string())).await?;
+        if let Some(live) = lock(&self.live).get_mut(session)
+            && let Some(shown) = live.info.snapshots.iter_mut().find(|s| s.id == target)
+        {
+            shown.kept = None;
+        }
+        self.changed(session);
+        Ok(())
+    }
+
     /// Puts a session's copy back as it was at `target`, one of its snapshots.
     pub async fn restore(&self, session: &str, target: &str) -> Result<(), String> {
         let (copy, label) = {
@@ -738,6 +1029,10 @@ impl Sessions {
         if let Some(agent) = live.agent {
             self.stop_tree(&agent.tree).await;
         }
+        if let Some(preview) = live.preview {
+            self.stop_tree(&preview).await;
+        }
+        self.terminals.close_session(session).await;
         let removed = self.remove_copy(session).await;
         let _ = self.events.send(DaemonMessage::SessionEnded {
             session: session.to_owned(),
@@ -750,12 +1045,185 @@ impl Sessions {
     /// back when the daemon next starts (decision 0046).
     pub async fn shutdown(&self) {
         self.closing.store(true, Ordering::SeqCst);
-        let agents: Vec<Agent> = lock(&self.live)
+        let trees: Vec<Tree> = lock(&self.live)
             .values_mut()
-            .filter_map(|live| live.agent.take())
+            .flat_map(|live| {
+                let agent = live.agent.take().map(|agent| agent.tree);
+                [agent, live.preview.take()]
+            })
+            .flatten()
             .collect();
-        for agent in agents {
-            self.stop_tree(&agent.tree).await;
+        for tree in trees {
+            self.stop_tree(&tree).await;
+        }
+        self.terminals.shutdown().await;
+    }
+
+    /// The daemon's terminals, for requests that need no session.
+    pub fn terminals(&self) -> &Arc<Terminals> {
+        &self.terminals
+    }
+
+    /// Opens a terminal in a session's copy.
+    pub async fn open_terminal(
+        &self,
+        request: u32,
+        session: &str,
+        cols: u16,
+        rows: u16,
+    ) -> Result<(), String> {
+        if self.closing.load(Ordering::SeqCst) {
+            return Err("the daemon is stopping".to_owned());
+        }
+        let copy = lock(&self.live)
+            .get(session)
+            .map(|live| live.copy.clone())
+            .ok_or_else(|| format!("no session {session}"))?;
+        self.terminals
+            .open(request, session, &copy, cols, rows)
+            .await
+    }
+
+    /// Runs the project in a session's copy. Preparing it, which may install dependencies, runs on
+    /// its own; every client is told how it goes.
+    pub fn start_preview(self: &Arc<Self>, session: &str) -> Result<(), String> {
+        if self.closing.load(Ordering::SeqCst) {
+            return Err("the daemon is stopping".to_owned());
+        }
+        let (copy, project) = {
+            let mut live = lock(&self.live);
+            let found = live
+                .get_mut(session)
+                .ok_or_else(|| format!("no session {session}"))?;
+            if matches!(
+                found.info.preview,
+                Preview::Starting | Preview::Running { .. }
+            ) {
+                return Err("the preview is already running".to_owned());
+            }
+            if found.preparing {
+                return Err(
+                    "the last preview is still being prepared; try again shortly".to_owned(),
+                );
+            }
+            found.preparing = true;
+            found.info.preview = Preview::Starting;
+            (found.copy.clone(), found.info.project.clone())
+        };
+        self.changed(session);
+        let this = Arc::clone(self);
+        let session = session.to_owned();
+        tokio::spawn(async move {
+            let state = this.state_path.clone();
+            let id = session.clone();
+            let served = blocking(move || {
+                let store = Store::open(&state).map_err(|e| e.to_string())?;
+                variations::serve(&store, &id, Path::new(&project), &copy, Limits::default())
+                    .map_err(|e| e.to_string())
+            })
+            .await;
+            this.preview_started(&session, served).await;
+        });
+        Ok(())
+    }
+
+    /// Records how starting a preview went. A preview stopped while it started is stopped now.
+    async fn preview_started(
+        self: &Arc<Self>,
+        session: &str,
+        served: Result<variations::Served, String>,
+    ) {
+        let unwanted = {
+            let mut live = lock(&self.live);
+            if let Some(found) = live.get_mut(session) {
+                found.preparing = false;
+            }
+            match (live.get_mut(session), served) {
+                (Some(found), Ok(served))
+                    if found.info.preview == Preview::Starting
+                        && !self.closing.load(Ordering::SeqCst) =>
+                {
+                    let tree: Tree = Arc::new(Mutex::new(Some(served.running)));
+                    found.info.preview = Preview::Running { url: served.url };
+                    found.preview = Some(Arc::clone(&tree));
+                    tokio::spawn(Arc::clone(self).watch_preview(session.to_owned(), tree));
+                    None
+                }
+                (Some(found), Err(reason)) if found.info.preview == Preview::Starting => {
+                    found.info.preview = Preview::Failed { reason };
+                    None
+                }
+                (_, Ok(served)) => Some(served.running),
+                (None, Err(_)) => return,
+                (Some(_), Err(_)) => None,
+            }
+        };
+        if let Some(running) = unwanted {
+            self.stop_tree(&Arc::new(Mutex::new(Some(running)))).await;
+        }
+        self.changed(session);
+    }
+
+    /// Stops a session's preview.
+    pub async fn stop_preview(&self, session: &str) -> Result<(), String> {
+        let tree = {
+            let mut live = lock(&self.live);
+            let found = live
+                .get_mut(session)
+                .ok_or_else(|| format!("no session {session}"))?;
+            found.info.preview = Preview::Stopped;
+            found.preview.take()
+        };
+        // Announced once it has stopped, so a client told it stopped finds nothing answering.
+        if let Some(tree) = tree {
+            self.stop_tree(&tree).await;
+        }
+        self.changed(session);
+        Ok(())
+    }
+
+    /// Records a preview's descendants regularly (decision 0034), and notices when it stops on its
+    /// own, such as when the project's server crashes.
+    async fn watch_preview(self: Arc<Self>, session: String, tree: Tree) {
+        loop {
+            tokio::time::sleep(OBSERVE_EVERY).await;
+            let watched = Arc::clone(&tree);
+            let exited = tokio::task::spawn_blocking(move || {
+                lock(&watched).as_mut().map(|running| {
+                    running.observe();
+                    running.has_exited()
+                })
+            })
+            .await
+            .unwrap_or(None);
+            match exited {
+                // Stopped by the daemon: nothing more to watch.
+                None => return,
+                Some(false) => {}
+                Some(true) => {
+                    let ours = {
+                        let mut live = lock(&self.live);
+                        live.get_mut(&session).is_some_and(|found| {
+                            let ours = found
+                                .preview
+                                .as_ref()
+                                .is_some_and(|current| Arc::ptr_eq(current, &tree));
+                            if ours {
+                                found.preview = None;
+                                found.info.preview = Preview::Failed {
+                                    reason: "the project stopped on its own".to_owned(),
+                                };
+                            }
+                            ours
+                        })
+                    };
+                    self.stop_tree(&tree).await;
+                    if ours {
+                        self.changed(&session);
+                    }
+                    return;
+                }
+            }
         }
     }
 
@@ -1053,7 +1521,19 @@ fn snapshot(taken: variations::Snapshot) -> Snapshot {
     Snapshot {
         id: taken.id,
         label: taken.label,
+        kept: None,
+        promoted: None,
     }
+}
+
+/// The longest name a kept point may have.
+const MAX_KEPT_NAME: usize = 100;
+
+fn now_ms() -> i64 {
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
 }
 
 /// How a turn ended, from the agent's answer to its prompt.
