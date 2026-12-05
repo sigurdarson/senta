@@ -4,7 +4,8 @@
 //! which token. It outlives the interface that started it (decision 0041): one daemon runs per data
 //! folder, and starting another while it runs prints the running one's line and exits. It stops when
 //! a client asks it to, or once it has had no client and no agent turn running for a while, so it
-//! never runs on unnoticed. Stopping stops every agent it started.
+//! never runs on unnoticed. Stopping stops every agent it started, and so does the operating system
+//! asking it to stop.
 
 mod handshake;
 mod instance;
@@ -190,6 +191,7 @@ async fn run() -> Result<(), String> {
         token,
         sessions: Sessions::new(
             store,
+            data_dir.join("state.sqlite"),
             data_dir.join("copies"),
             snapshots,
             transcripts_dir,
@@ -206,6 +208,7 @@ async fn run() -> Result<(), String> {
     tokio::select! {
         () = accept_connections(listener, Arc::clone(&shared)) => {}
         () = shared.stop.notified() => eprintln!("daemon: stopping, as a client asked"),
+        () = platform::termination() => eprintln!("daemon: stopping, as the system asked"),
         () = idle(shared.holds.subscribe(), options.idle_stop) => {
             eprintln!("daemon: stopping, idle for {} ms", options.idle_stop.as_millis());
         }
@@ -413,6 +416,20 @@ fn handle(
             if let Err(reason) = shared.sessions.cancel(&session) {
                 fail(request, reason);
             }
+        }
+        ClientMessage::StartPreview { request, session } => {
+            if let Err(reason) = shared.sessions.start_preview(&session) {
+                fail(request, reason);
+            }
+        }
+        ClientMessage::StopPreview { request, session } => {
+            let sessions = Arc::clone(&shared.sessions);
+            let replies = replies.clone();
+            tokio::spawn(async move {
+                if let Err(reason) = sessions.stop_preview(&session).await {
+                    let _ = replies.send(DaemonMessage::Failed { request, reason });
+                }
+            });
         }
         ClientMessage::History { request, session } => {
             let _ = replies.send(match shared.sessions.history(&session) {

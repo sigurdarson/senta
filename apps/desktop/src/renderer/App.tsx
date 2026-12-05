@@ -39,6 +39,7 @@ export function App({ client, api }: { client: Client; api: Bridge }) {
               <SessionDetail
                 key={current.id}
                 client={client}
+                api={api}
                 session={current}
                 transcript={view.transcripts[current.id]}
                 outcome={view.outcomes[current.id]}
