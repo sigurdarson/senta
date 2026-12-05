@@ -9,7 +9,8 @@
 //! A snapshot holds what git would track in the copy. Files the project ignores, such as dependencies
 //! and the local environment files copied in (decision 0036), are never in a snapshot and are left
 //! alone by a restore. Only plumbing commands are used, so no hook or signing configuration of the
-//! person's runs.
+//! person's runs. No content conversion runs either, whatever the person's or the project's settings
+//! say about line endings or filters, so a restore gives back exactly the bytes that were there.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -18,12 +19,18 @@ use crate::git;
 
 /// The branch in each snapshot repository that holds its history.
 const BRANCH: &str = "refs/heads/snapshots";
-const IDENTITY: [&str; 4] = [
+/// Settings for every git command on a snapshot repository: who commits, and no line-ending
+/// conversion from the person's settings.
+const SETTINGS: [&str; 6] = [
     "-c",
     "user.name=Senta",
     "-c",
     "user.email=snapshots@senta.invalid",
+    "-c",
+    "core.autocrlf=false",
 ];
+/// Attributes that override any the project sets, so files are stored and restored as they are.
+const AS_THEY_ARE: &str = "* -text -eol -filter -ident -working-tree-encoding\n";
 
 /// One snapshot: its commit in the copy's snapshot repository, and what it was taken after.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,7 +57,7 @@ impl Snapshots {
     fn git(&self, copy_id: &str, copy: &Path, args: &[&str]) -> Result<String, String> {
         let git_dir = format!("--git-dir={}", self.repository(copy_id).display());
         let work_tree = format!("--work-tree={}", copy.display());
-        let mut all: Vec<&str> = IDENTITY.to_vec();
+        let mut all: Vec<&str> = SETTINGS.to_vec();
         all.extend([git_dir.as_str(), work_tree.as_str()]);
         all.extend(args);
         git::run(copy, &all).map(|out| out.trim().to_owned())
@@ -77,6 +84,11 @@ impl Snapshots {
         let alternates = repository.join("objects").join("info").join("alternates");
         std::fs::write(&alternates, format!("{}\n", objects.display()))
             .map_err(|e| format!("could not write {}: {e}", alternates.display()))?;
+        let info = repository.join("info");
+        std::fs::create_dir_all(&info).map_err(|e| e.to_string())?;
+        let attributes = info.join("attributes");
+        std::fs::write(&attributes, AS_THEY_ARE)
+            .map_err(|e| format!("could not write {}: {e}", attributes.display()))?;
         // Starting from the copy's commit means only files that differ from it are stored.
         let base = git::run(copy, &["rev-parse", "HEAD"])?;
         self.git(copy_id, copy, &["read-tree", base.trim()])?;
@@ -325,6 +337,8 @@ mod tests {
     fn turns_are_snapshotted_and_any_one_can_be_restored() {
         let s = setup("snapshot-restore");
         let start = s.snapshots.start(&s.id, &s.copy, "start").unwrap();
+        // As checked out, which on Windows may have other line endings than were committed.
+        let readme = std::fs::read(s.copy.join("README.md")).unwrap();
         assert_eq!(
             files_in(&s, &start.id),
             [".gitignore", "README.md", "keep.txt"]
@@ -353,10 +367,7 @@ mod tests {
             1,
             "nothing changed since turn 1, so only the restore is recorded"
         );
-        assert_eq!(
-            std::fs::read_to_string(s.copy.join("README.md")).unwrap(),
-            "test\n"
-        );
+        assert_eq!(std::fs::read(s.copy.join("README.md")).unwrap(), readme);
         assert!(
             s.copy.join("keep.txt").exists(),
             "a deleted file comes back"
@@ -382,6 +393,46 @@ mod tests {
             labels,
             ["start", "turn 1", "restored start", "restored turn 1"]
         );
+    }
+
+    #[test]
+    fn a_restore_gives_back_exactly_the_bytes_that_were_there() {
+        let s = setup("snapshot-bytes");
+        let start = s.snapshots.start(&s.id, &s.copy, "start").unwrap();
+        let readme = std::fs::read(s.copy.join("README.md")).unwrap();
+        // As if the person's git converted line endings: by their settings, and by the project's.
+        git::run(
+            &s.copy,
+            &[
+                "config",
+                "--file",
+                &s.snapshots
+                    .repository(&s.id)
+                    .join("config")
+                    .to_string_lossy(),
+                "core.autocrlf",
+                "true",
+            ],
+        )
+        .unwrap();
+        std::fs::write(s.copy.join(".gitattributes"), "* text eol=crlf\n").unwrap();
+        std::fs::write(s.copy.join("unix.txt"), "one\ntwo\n").unwrap();
+        std::fs::write(s.copy.join("windows.txt"), "one\r\ntwo\r\n").unwrap();
+        let turn = s
+            .snapshots
+            .snapshot(&s.id, &s.copy, "turn 1")
+            .unwrap()
+            .unwrap();
+        s.snapshots
+            .restore(&s.id, &s.copy, &start.id, "before", "restored start")
+            .unwrap();
+        s.snapshots
+            .restore(&s.id, &s.copy, &turn.id, "before", "restored turn 1")
+            .unwrap();
+        let bytes = |name: &str| std::fs::read(s.copy.join(name)).unwrap();
+        assert_eq!(bytes("unix.txt"), b"one\ntwo\n");
+        assert_eq!(bytes("windows.txt"), b"one\r\ntwo\r\n");
+        assert_eq!(bytes("README.md"), readme);
     }
 
     #[test]
