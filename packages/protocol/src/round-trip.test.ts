@@ -6,7 +6,14 @@ import {
   spawn,
   type ChildProcessByStdio,
 } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -60,6 +67,7 @@ function buildFakeAgent(): string {
 // Each daemon's data goes in a temporary folder, removed after the test, never the real one.
 const dataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-"));
 const idleDataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-idle-"));
+const previewDataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-preview-"));
 const restartDataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-restart-"));
 const fakeAgent = buildFakeAgent();
 const started: ChildProcessByStdio<null, Readable, null>[] = [];
@@ -567,9 +575,131 @@ await test(
   },
 );
 
+/** A tiny project: a recipe that runs a server showing message.txt, which ends at /exit. */
+function previewProject(): string {
+  const project = join(previewDataDir, "project");
+  if (existsSync(project)) {
+    return project;
+  }
+  mkdirSync(project, { recursive: true });
+  const files: Record<string, string> = {
+    "senta.json": JSON.stringify({
+      version: 1,
+      install: null,
+      services: { web: { command: ["node", "server.mjs", "{port}"] } },
+    }),
+    "server.mjs": [
+      'import { createServer } from "node:http";',
+      'import { readFileSync } from "node:fs";',
+      "createServer((request, response) => {",
+      '  if (request.url === "/exit") process.exit(3);',
+      '  response.end(readFileSync("message.txt", "utf8"));',
+      '}).listen(Number(process.argv[2]), "127.0.0.1");',
+    ].join("\n"),
+    "message.txt": "first",
+  };
+  for (const [name, text] of Object.entries(files)) {
+    writeFileSync(join(project, name), text);
+  }
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: project, encoding: "utf8" });
+  git("init", "--quiet", "--initial-branch=main");
+  git("add", ".");
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.invalid",
+    "commit",
+    "--quiet",
+    "--message",
+    "Preview project",
+  );
+  return project;
+}
+
+/** What the preview answers, asked at 127.0.0.1 rather than its own hostname. */
+async function shown(url: string, path = "/"): Promise<string> {
+  const at = new URL(path, url);
+  at.hostname = "127.0.0.1";
+  const response = await fetch(at);
+  return response.text();
+}
+
 await test(
-  "a stop from a welcomed client stops the daemon and its agents, and removes its connection file",
-  { timeout: 10_000 },
+  "a session's project runs as a preview, follows the agent's edits, and stops cleanly",
+  { timeout: 120_000 },
+  async () => {
+    assert.ok(ready !== undefined);
+    const project = previewProject();
+    const { socket, until } = await client(ready);
+    send(socket, {
+      type: "startSession",
+      request: 70,
+      project,
+      base: "HEAD",
+      agent: "fake",
+    });
+    const { session } = (await until("sessionStarted", (m) => m.request === 70))
+      .message;
+    assert.deepEqual(session.preview, { type: "stopped" });
+    const preview = (type: string) =>
+      until(
+        "sessionChanged",
+        (m) => m.session.id === session.id && m.session.preview.type === type,
+      ).then(({ message }) => message.session.preview);
+
+    send(socket, { type: "startPreview", request: 71, session: session.id });
+    await preview("starting");
+    const running = await preview("running");
+    assert.ok(running.type === "running");
+    assert.match(
+      running.url,
+      new RegExp(`^http://${session.id}\\.localhost:\\d+/$`),
+    );
+    assert.equal(await shown(running.url), "first");
+    send(socket, { type: "startPreview", request: 72, session: session.id });
+    assert.match(
+      (await until("failed", (m) => m.request === 72)).message.reason,
+      /already running/,
+    );
+
+    await prompted(socket, until, session.id, "write message.txt second");
+    assert.equal(
+      await shown(running.url),
+      "second",
+      "it shows the agent's edit",
+    );
+
+    send(socket, { type: "stopPreview", request: 73, session: session.id });
+    await preview("stopped");
+    await assert.rejects(shown(running.url), "nothing answers once it stopped");
+
+    // A project that stops on its own is noticed, and reported.
+    send(socket, { type: "startPreview", request: 74, session: session.id });
+    const again = await preview("running");
+    assert.ok(again.type === "running");
+    await shown(again.url, "/exit").catch(() => "");
+    const failed = await preview("failed");
+    assert.deepEqual(failed, {
+      type: "failed",
+      reason: "the project stopped on its own",
+    });
+
+    // Discarding a session stops its preview.
+    send(socket, { type: "startPreview", request: 75, session: session.id });
+    const last = await preview("running");
+    assert.ok(last.type === "running");
+    send(socket, { type: "discard", request: 76, session: session.id });
+    await until("sessionEnded", (m) => m.session === session.id);
+    await assert.rejects(shown(last.url), "discarding stopped the preview");
+    socket.close();
+  },
+);
+
+await test(
+  "a stop from a welcomed client stops the daemon, its agents and previews, and removes its connection file",
+  { timeout: 30_000 },
   async () => {
     assert.ok(ready !== undefined);
     const socket = await connect(ready.port);
@@ -602,9 +732,29 @@ await test(
       text: "linger",
     });
     await until("turnEnded");
+    // And a preview runs, which stopping the daemon must stop too.
+    send(socket, {
+      type: "startSession",
+      request: 12,
+      project: previewProject(),
+      base: "HEAD",
+      agent: "fake",
+    });
+    const previewed = (await until("sessionStarted", (m) => m.request === 12))
+      .message.session;
+    send(socket, { type: "startPreview", request: 13, session: previewed.id });
+    const { message } = await until(
+      "sessionChanged",
+      (m) =>
+        m.session.id === previewed.id && m.session.preview.type === "running",
+    );
+    assert.ok(message.session.preview.type === "running");
+    const url = message.session.preview.url;
+    assert.equal(await shown(url), "first");
     send(socket, { type: "stop" });
     assert.equal(await daemon.exited, 0);
     assert.ok(!existsSync(connectionFile));
+    await assert.rejects(shown(url), "stopping the daemon stopped the preview");
     const leaked = isAlive(pid);
     if (leaked) {
       process.kill(pid);
@@ -794,3 +944,4 @@ for (const child of started) {
 rmSync(dataDir, { recursive: true, force: true });
 rmSync(idleDataDir, { recursive: true, force: true });
 rmSync(restartDataDir, { recursive: true, force: true });
+rmSync(previewDataDir, { recursive: true, force: true });

@@ -190,6 +190,7 @@ async fn run() -> Result<(), String> {
         token,
         sessions: Sessions::new(
             store,
+            data_dir.join("state.sqlite"),
             data_dir.join("copies"),
             snapshots,
             transcripts_dir,
@@ -413,6 +414,20 @@ fn handle(
             if let Err(reason) = shared.sessions.cancel(&session) {
                 fail(request, reason);
             }
+        }
+        ClientMessage::StartPreview { request, session } => {
+            if let Err(reason) = shared.sessions.start_preview(&session) {
+                fail(request, reason);
+            }
+        }
+        ClientMessage::StopPreview { request, session } => {
+            let sessions = Arc::clone(&shared.sessions);
+            let replies = replies.clone();
+            tokio::spawn(async move {
+                if let Err(reason) = sessions.stop_preview(&session).await {
+                    let _ = replies.send(DaemonMessage::Failed { request, reason });
+                }
+            });
         }
         ClientMessage::History { request, session } => {
             let _ = replies.send(match shared.sessions.history(&session) {

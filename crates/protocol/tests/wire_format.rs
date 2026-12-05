@@ -1,8 +1,8 @@
 //! The JSON on the wire is the contract with every client. These tests pin it.
 
 use protocol::{
-    ClientMessage, DaemonMessage, PROTOCOL_VERSION, RejectReason, Session, Snapshot, Token,
-    ToolStatus, TranscriptEntry, TurnOutcome,
+    ClientMessage, DaemonMessage, PROTOCOL_VERSION, Preview, RejectReason, Session, Snapshot,
+    Token, ToolStatus, TranscriptEntry, TurnOutcome,
 };
 use serde_json::{Value, json};
 
@@ -59,6 +59,9 @@ fn session_events() -> Result<(), serde_json::Error> {
                 busy: false,
                 active: true,
                 forked_from: None,
+                preview: Preview::Running {
+                    url: "http://abc.localhost:4000/".into(),
+                },
                 snapshots: vec![Snapshot {
                     id: "c0".into(),
                     label: "start".into(),
@@ -67,6 +70,7 @@ fn session_events() -> Result<(), serde_json::Error> {
         },
         &json!({ "type": "sessionStarted", "request": 7, "session": {
             "id": "abc", "agent": "claude", "project": "/p", "base": "main", "busy": false, "active": true, "forkedFrom": null,
+            "preview": { "type": "running", "url": "http://abc.localhost:4000/" },
             "snapshots": [{ "id": "c0", "label": "start" }] } }),
     )?;
     round_trip(

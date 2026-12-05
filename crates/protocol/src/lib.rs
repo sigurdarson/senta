@@ -65,6 +65,11 @@ pub enum ClientMessage {
     Cancel { request: u32, session: String },
     /// Stops the session's agent and removes its copy, with everything in it.
     Discard { request: u32, session: String },
+    /// Runs the project in a session's copy, so it can be seen as it is now. Its progress arrives as
+    /// `sessionChanged`, with the session's preview.
+    StartPreview { request: u32, session: String },
+    /// Stops a session's preview.
+    StopPreview { request: u32, session: String },
     /// Asks for a session's transcript so far, redacted. Answered by `history`.
     History { request: u32, session: String },
     /// Starts a new session from one of a session's snapshots: a new copy holding that snapshot's
@@ -159,8 +164,31 @@ pub struct Session {
     pub active: bool,
     /// The session it was forked from, if it was.
     pub forked_from: Option<String>,
+    /// Whether the project runs in its copy, to be seen (decision 0049).
+    pub preview: Preview,
     /// Its snapshots, oldest first. The first is the copy as the session started.
     pub snapshots: Vec<Snapshot>,
+}
+
+/// A session's preview: the project running in the session's copy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Preview {
+    Stopped,
+    /// Preparing and starting the project, which can take minutes on a first install.
+    Starting,
+    /// Answering at `url`, which only this machine can reach.
+    Running {
+        url: String,
+    },
+    /// It could not start, or it stopped on its own.
+    Failed {
+        reason: String,
+    },
 }
 
 /// What happened in a session, as the person sees it.
@@ -251,6 +279,7 @@ pub fn typescript() -> String {
         RejectReason::decl(&cfg),
         Session::decl(&cfg),
         Snapshot::decl(&cfg),
+        Preview::decl(&cfg),
         TranscriptEntry::decl(&cfg),
         ToolStatus::decl(&cfg),
         TurnOutcome::decl(&cfg),
