@@ -255,7 +255,13 @@ async function welcomed(at: DaemonReady): Promise<WebSocket> {
   return socket;
 }
 
-const daemon = startDaemon(dataDir, "--agent", `fake=${fakeAgent}`);
+const github = fakeGitHub();
+const daemon = startDaemon(
+  dataDir,
+  "--agent",
+  `fake=${fakeAgent}`,
+  ...github.program,
+);
 const connectionFile = join(dataDir, "daemon.json");
 let ready: DaemonReady | undefined;
 
@@ -637,18 +643,40 @@ function previewProject(): string {
   const git = (...args: string[]) =>
     execFileSync("git", args, { cwd: project, encoding: "utf8" });
   git("init", "--quiet", "--initial-branch=main");
+  // The person's identity, which promotion commits as.
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.invalid");
   git("add", ".");
-  git(
-    "-c",
-    "user.name=Test",
-    "-c",
-    "user.email=test@example.invalid",
-    "commit",
-    "--quiet",
-    "--message",
-    "Preview project",
-  );
+  git("commit", "--quiet", "--message", "Preview project");
+  // A remote of its own, as a project on GitHub would have.
+  const remote = join(previewDataDir, "remote.git");
+  execFileSync("git", ["init", "--quiet", "--bare", remote]);
+  git("remote", "add", "origin", remote);
+  git("push", "--quiet", "origin", "main");
+  execFileSync("git", ["symbolic-ref", "HEAD", "refs/heads/main"], {
+    cwd: remote,
+  });
   return project;
+}
+
+/**
+ * A stand-in for the GitHub command-line tool: it says who is signed in, and for a pull request it
+ * records what it was asked and answers with an address.
+ */
+function fakeGitHub(): { program: string[]; asked: string } {
+  const script = join(previewDataDir, "fake-gh.mjs");
+  const asked = join(previewDataDir, "fake-gh-asked.json");
+  writeFileSync(
+    script,
+    [
+      'import { writeFileSync } from "node:fs";',
+      "const args = process.argv.slice(2);",
+      'if (args[0] === "api") { console.log("tester"); process.exit(0); }',
+      `writeFileSync(${JSON.stringify(asked)}, JSON.stringify(args));`,
+      'console.log("https://github.com/example/project/pull/7");',
+    ].join("\n"),
+  );
+  return { program: ["--gh", "node", "--gh", script], asked };
 }
 
 /** What the preview answers, asked at 127.0.0.1 rather than its own hostname. */
@@ -726,6 +754,105 @@ await test(
     send(socket, { type: "discard", request: 76, session: session.id });
     await until("sessionEnded", (m) => m.session === session.id);
     await assert.rejects(shown(last.url), "discarding stopped the preview");
+    socket.close();
+  },
+);
+
+await test(
+  "a kept point is promoted: one commit on a new branch, pushed, with a pull request",
+  { timeout: 60_000 },
+  async () => {
+    assert.ok(ready !== undefined);
+    const project = previewProject();
+    const { socket, until } = await client(ready);
+    send(socket, {
+      type: "startSession",
+      request: 110,
+      project,
+      base: "HEAD",
+      agent: "fake",
+    });
+    const { session } = (
+      await until("sessionStarted", (m) => m.request === 110)
+    ).message;
+    await prompted(
+      socket,
+      until,
+      session.id,
+      "write message.txt promoted text",
+    );
+    const start = session.snapshots[0];
+    assert.ok(start !== undefined);
+    send(socket, {
+      type: "promote",
+      request: 111,
+      session: session.id,
+      snapshot: start.id,
+      title: "Not kept",
+      body: "",
+    });
+    await assert.rejects(
+      until("sessionChanged", () => false),
+      /only a kept point/,
+    );
+    send(socket, {
+      type: "keep",
+      request: 112,
+      session: session.id,
+      snapshot: null,
+      name: "Message reads well",
+    });
+    const kept = (
+      await until("sessionChanged", (m) =>
+        m.session.snapshots.some((s) => s.kept !== null),
+      )
+    ).message.session.snapshots.find((s) => s.kept !== null);
+    assert.ok(kept !== undefined);
+    send(socket, {
+      type: "promote",
+      request: 113,
+      session: session.id,
+      snapshot: kept.id,
+      title: "Make the message read well",
+      body: "Promoted from a kept point.",
+    });
+    const promoted = (
+      await until("sessionChanged", (m) =>
+        m.session.snapshots.some((s) => s.promoted?.url != null),
+      )
+    ).message.session.snapshots.find((s) => s.id === kept.id)?.promoted;
+    assert.deepEqual(promoted, {
+      branch: "tester/message-reads-well",
+      url: "https://github.com/example/project/pull/7",
+    });
+    const remote = join(previewDataDir, "remote.git");
+    const show = (what: string) =>
+      execFileSync("git", ["show", what], { cwd: remote, encoding: "utf8" });
+    assert.equal(
+      show("tester/message-reads-well:message.txt"),
+      "promoted text",
+      "the kept point's files were pushed",
+    );
+    assert.match(
+      show("tester/message-reads-well~1:message.txt"),
+      /^first/,
+      "as one commit on the project's own history",
+    );
+    const asked: unknown = JSON.parse(readFileSync(github.asked, "utf8"));
+    assert.deepEqual(asked, [
+      "pr",
+      "create",
+      "--head",
+      "tester/message-reads-well",
+      "--base",
+      "main",
+      "--title",
+      "Make the message read well",
+      "--body",
+      "Promoted from a kept point.",
+    ]);
+    send(socket, { type: "discard", request: 114, session: session.id });
+    await until("sessionEnded", (m) => m.session === session.id);
     socket.close();
   },
 );

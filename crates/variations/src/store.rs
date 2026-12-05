@@ -40,6 +40,8 @@ const MIGRATIONS: &[&str] = &[
         kept_at INTEGER NOT NULL,
         PRIMARY KEY (session, snapshot)
     );",
+    "ALTER TABLE kept ADD COLUMN promoted_branch TEXT;
+     ALTER TABLE kept ADD COLUMN promoted_url TEXT;",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -336,6 +338,10 @@ pub struct KeptPoint {
     pub snapshot: String,
     pub name: String,
     pub kept_at_ms: i64,
+    /// The branch it was promoted to, once it is (decision 0054).
+    pub promoted_branch: Option<String>,
+    /// Its pull request, once one is open.
+    pub promoted_url: Option<String>,
 }
 
 impl Store {
@@ -348,6 +354,24 @@ impl Store {
             "INSERT INTO kept (session, snapshot, name, kept_at) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT (session, snapshot) DO UPDATE SET name = excluded.name",
             params![session, point.snapshot, point.name, point.kept_at_ms],
+        )?;
+        Ok(())
+    }
+
+    /// Records where a kept point was promoted to.
+    ///
+    /// # Errors
+    /// If the database cannot be written.
+    pub fn set_promoted(
+        &self,
+        session: &str,
+        snapshot: &str,
+        branch: &str,
+        url: Option<&str>,
+    ) -> Result<(), StoreError> {
+        self.connection.execute(
+            "UPDATE kept SET promoted_branch = ?1, promoted_url = ?2 WHERE session = ?3 AND snapshot = ?4",
+            params![branch, url, session, snapshot],
         )?;
         Ok(())
     }
@@ -368,13 +392,16 @@ impl Store {
     /// If the database cannot be read.
     pub fn kept(&self, session: &str) -> Result<Vec<KeptPoint>, StoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT snapshot, name, kept_at FROM kept WHERE session = ?1 ORDER BY kept_at, snapshot",
+            "SELECT snapshot, name, kept_at, promoted_branch, promoted_url
+             FROM kept WHERE session = ?1 ORDER BY kept_at, snapshot",
         )?;
         let rows = statement.query_map(params![session], |row| {
             Ok(KeptPoint {
                 snapshot: row.get(0)?,
                 name: row.get(1)?,
                 kept_at_ms: row.get(2)?,
+                promoted_branch: row.get(3)?,
+                promoted_url: row.get(4)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -529,6 +556,8 @@ mod tests {
             snapshot: snapshot.into(),
             name: name.into(),
             kept_at_ms: at,
+            promoted_branch: None,
+            promoted_url: None,
         };
         assert!(
             store.keep("nope", &point("c1", "x", 1)).is_err(),
@@ -543,6 +572,18 @@ mod tests {
         );
         store.unkeep("a", "c1").unwrap();
         assert_eq!(store.kept("a").unwrap(), [point("c2", "header works", 2)]);
+        store
+            .set_promoted(
+                "a",
+                "c2",
+                "me/header-works",
+                Some("https://example.invalid/pull/1"),
+            )
+            .unwrap();
+        assert_eq!(
+            store.kept("a").unwrap()[0].promoted_url.as_deref(),
+            Some("https://example.invalid/pull/1")
+        );
         store.delete_copy("a").unwrap();
         assert_eq!(store.kept("a").unwrap(), []);
     }

@@ -30,8 +30,8 @@ use agents::acp::{
 };
 use agents::{Incoming, Link, ProtocolVersion, permission};
 use protocol::{
-    ChangeKind, DaemonMessage, FileChange, Preview, Session, Snapshot, ToolStatus, TranscriptEntry,
-    TurnOutcome,
+    ChangeKind, DaemonMessage, FileChange, Preview, Promoted, Session, Snapshot, ToolStatus,
+    TranscriptEntry, TurnOutcome,
 };
 use tokio::sync::{broadcast, mpsc, watch};
 use variations::{
@@ -64,6 +64,23 @@ another agent did. You do not have that conversation. Look at the files to see w
 /// How many events a slow client may fall behind before it is disconnected. It then reconnects and
 /// is sent the current state.
 const EVENT_BACKLOG: usize = 1024;
+
+/// The programs the daemon runs for people: the agents they can start, by name, and the GitHub
+/// command-line tool, each as a program and its first arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Programs {
+    pub agents: BTreeMap<String, Vec<String>>,
+    pub gh: Vec<String>,
+}
+
+impl Default for Programs {
+    fn default() -> Self {
+        Self {
+            agents: default_agents(),
+            gh: vec!["gh".to_owned()],
+        }
+    }
+}
 
 /// The agents a person can start, by name, as the command that starts each.
 pub fn default_agents() -> BTreeMap<String, Vec<String>> {
@@ -115,6 +132,7 @@ pub struct Sessions {
     snapshots: Arc<Snapshots>,
     transcripts_dir: PathBuf,
     agents: BTreeMap<String, Vec<String>>,
+    gh: Vec<String>,
     live: Mutex<HashMap<String, Live>>,
     events: broadcast::Sender<DaemonMessage>,
     holds: Arc<watch::Sender<usize>>,
@@ -149,7 +167,7 @@ impl Sessions {
         copies_dir: PathBuf,
         snapshots: Snapshots,
         transcripts_dir: PathBuf,
-        agents: BTreeMap<String, Vec<String>>,
+        programs: Programs,
         holds: Arc<watch::Sender<usize>>,
     ) -> Arc<Self> {
         let store = Arc::new(Mutex::new(store));
@@ -161,7 +179,8 @@ impl Sessions {
             copies_dir,
             snapshots: Arc::new(snapshots),
             transcripts_dir,
-            agents,
+            agents: programs.agents,
+            gh: programs.gh,
             live: Mutex::new(HashMap::new()),
             events,
             holds,
@@ -188,10 +207,13 @@ impl Sessions {
                     .into_iter()
                     .map(|taken| {
                         let mut shown = snapshot(taken);
-                        shown.kept = kept
-                            .iter()
-                            .find(|point| point.snapshot == shown.id)
-                            .map(|point| point.name.clone());
+                        if let Some(point) = kept.iter().find(|point| point.snapshot == shown.id) {
+                            shown.kept = Some(point.name.clone());
+                            shown.promoted = point.promoted_branch.clone().map(|branch| Promoted {
+                                branch,
+                                url: point.promoted_url.clone(),
+                            });
+                        }
                         shown
                     })
                     .collect();
@@ -757,6 +779,8 @@ impl Sessions {
                 snapshot: target.clone(),
                 name: name.to_owned(),
                 kept_at_ms: now_ms(),
+                promoted_branch: None,
+                promoted_url: None,
             },
         );
         blocking(move || lock(&store).keep(&id, &point).map_err(|e| e.to_string())).await?;
@@ -797,6 +821,96 @@ impl Sessions {
         let id = taken.id.clone();
         self.finish(session, Ok(vec![taken]));
         Ok(id)
+    }
+
+    /// Promotes a kept point (decision 0054): one commit with its files on top of the session's
+    /// start, on a branch named after the person's GitHub login and the point's name, pushed, with a
+    /// pull request into the branch the session started from, or the remote's default branch.
+    pub async fn promote(
+        &self,
+        session: &str,
+        target: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<(), String> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err("a pull request needs a title".to_owned());
+        }
+        let (copy, project, base, name) = {
+            let live = lock(&self.live);
+            let found = live
+                .get(session)
+                .ok_or_else(|| format!("no session {session}"))?;
+            let name = found
+                .info
+                .snapshots
+                .iter()
+                .find(|s| s.id == target)
+                .and_then(|s| s.kept.clone())
+                .ok_or_else(|| "only a kept point can be promoted; keep it first".to_owned())?;
+            (
+                found.copy.clone(),
+                PathBuf::from(&found.info.project),
+                found.info.base.clone(),
+                name,
+            )
+        };
+        let snapshots = Arc::clone(&self.snapshots);
+        let gh = self.gh.clone();
+        let (id, at, title, body) = (
+            session.to_owned(),
+            target.to_owned(),
+            title.to_owned(),
+            body.trim().to_owned(),
+        );
+        let (branch, url) = blocking(move || {
+            let login = variations::github_login(&gh, &project)?;
+            let message = if body.is_empty() {
+                title.clone()
+            } else {
+                format!("{title}\n\n{body}")
+            };
+            let made = variations::make_branch(
+                &project,
+                &snapshots,
+                &id,
+                &copy,
+                &at,
+                (&login, &name),
+                &message,
+            )?;
+            if let Err(error) = variations::push(&project, &made.branch) {
+                variations::forget_branch(&project, &made.branch);
+                return Err(format!("could not push: {error}"));
+            }
+            let opened = variations::base_branch(&project, &base).and_then(|into| {
+                variations::open_pull_request(&gh, &project, &made.branch, &into, &title, &body)
+            });
+            Ok((made.branch, opened))
+        })
+        .await?;
+        let store = Arc::clone(&self.store);
+        let (id, at, recorded_branch) = (session.to_owned(), target.to_owned(), branch.clone());
+        let recorded_url = url.as_ref().ok().cloned();
+        blocking(move || {
+            lock(&store)
+                .set_promoted(&id, &at, &recorded_branch, recorded_url.as_deref())
+                .map_err(|e| e.to_string())
+        })
+        .await?;
+        if let Some(live) = lock(&self.live).get_mut(session)
+            && let Some(shown) = live.info.snapshots.iter_mut().find(|s| s.id == target)
+        {
+            shown.promoted = Some(Promoted {
+                branch: branch.clone(),
+                url: url.as_ref().ok().cloned(),
+            });
+        }
+        self.changed(session);
+        url.map(drop).map_err(|error| {
+            format!("{branch} was pushed, but the pull request could not be opened: {error}")
+        })
     }
 
     /// Takes the mark off a kept point. The snapshot stays.
@@ -1408,6 +1522,7 @@ fn snapshot(taken: variations::Snapshot) -> Snapshot {
         id: taken.id,
         label: taken.label,
         kept: None,
+        promoted: None,
     }
 }
 

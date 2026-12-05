@@ -78,6 +78,23 @@ impl Snapshots {
         Self { dir }
     }
 
+    /// Where a copy's snapshots are kept, for another repository to fetch `snapshot` from. Only the
+    /// copy's own snapshots are accepted.
+    ///
+    /// # Errors
+    /// If `snapshot` is not one of this copy's snapshots.
+    pub fn repository_of(
+        &self,
+        copy_id: &str,
+        copy: &Path,
+        snapshot: &str,
+    ) -> Result<PathBuf, String> {
+        if !self.list(copy_id, copy)?.iter().any(|s| s.id == snapshot) {
+            return Err(format!("no snapshot {snapshot} in this session"));
+        }
+        Ok(self.repository(copy_id))
+    }
+
     fn repository(&self, copy_id: &str) -> PathBuf {
         self.dir.join(format!("{copy_id}.git"))
     }

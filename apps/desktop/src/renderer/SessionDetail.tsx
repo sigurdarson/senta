@@ -22,6 +22,7 @@ export function SessionDetail({
   outcome,
   changes,
   terminals,
+  problems,
 }: {
   client: Client;
   api: Bridge;
@@ -30,6 +31,8 @@ export function SessionDetail({
   outcome: TurnOutcome | undefined;
   changes: View["changes"][string] | undefined;
   terminals: readonly TerminalInfo[];
+  /** The newest problem's request, so a request waiting on an answer can stop waiting. */
+  problems: number;
 }) {
   const id = session.id;
   // Which tab is shown: the agent, or one of the session's terminals.
@@ -121,7 +124,12 @@ export function SessionDetail({
       )}
       <PreviewControl client={client} api={api} session={session} />
       <Changes client={client} session={session} shown={changes} />
-      <Snapshots client={client} session={session} />
+      <Snapshots
+        client={client}
+        api={api}
+        session={session}
+        problems={problems}
+      />
     </section>
   );
 }
@@ -303,8 +311,25 @@ function PreviewControl({
   );
 }
 
-function Snapshots({ client, session }: { client: Client; session: Session }) {
+function Snapshots({
+  client,
+  api,
+  session,
+  problems,
+}: {
+  client: Client;
+  api: Bridge;
+  session: Session;
+  problems: number;
+}) {
   const newestFirst = [...session.snapshots].reverse();
+  // The kept point whose promotion is being written, and those sent and not yet answered.
+  const [promoting, setPromoting] = useState<string | undefined>(undefined);
+  const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
+  // A failed promotion is reported as a problem; the button can be used again.
+  useEffect(() => {
+    setSent(new Set());
+  }, [problems]);
   // The snapshot being named for keeping, or "now" for the copy as it is now.
   const [naming, setNaming] = useState<string | undefined>(undefined);
   const keep = (snapshot: string | null, name: string): void => {
@@ -370,6 +395,32 @@ function Snapshots({ client, session }: { client: Client; session: Session }) {
               </span>
             )}
             <span className="row">
+              {snapshot.promoted !== null &&
+                (snapshot.promoted.url === null ? (
+                  <span className="detail-inline">
+                    Pushed as {snapshot.promoted.branch}
+                  </span>
+                ) : (
+                  <button
+                    onClick={() => {
+                      if (snapshot.promoted?.url != null) {
+                        api.openPullRequest(snapshot.promoted.url);
+                      }
+                    }}
+                  >
+                    Pull request ↗
+                  </button>
+                ))}
+              {snapshot.kept !== null && snapshot.promoted === null && (
+                <button
+                  disabled={sent.has(snapshot.id)}
+                  onClick={() => {
+                    setPromoting(snapshot.id);
+                  }}
+                >
+                  {sent.has(snapshot.id) ? "Promoting…" : "Promote…"}
+                </button>
+              )}
               <button
                 onClick={() => {
                   setNaming(snapshot.id);
@@ -419,10 +470,83 @@ function Snapshots({ client, session }: { client: Client; session: Session }) {
                 Fork
               </button>
             </span>
+            {promoting === snapshot.id && snapshot.kept !== null && (
+              <PromoteForm
+                name={snapshot.kept}
+                onSend={(title, body) => {
+                  client.send((request) => ({
+                    type: "promote",
+                    request,
+                    session: session.id,
+                    snapshot: snapshot.id,
+                    title,
+                    body,
+                  }));
+                  setSent((was) => new Set([...was, snapshot.id]));
+                  setPromoting(undefined);
+                }}
+                onCancel={() => {
+                  setPromoting(undefined);
+                }}
+              />
+            )}
           </li>
         ))}
       </ul>
     </section>
+  );
+}
+
+/** What the pull request will say. Promoting makes one commit with these words and pushes it. */
+function PromoteForm({
+  name,
+  onSend,
+  onCancel,
+}: {
+  name: string;
+  onSend: (title: string, body: string) => void;
+  onCancel: () => void;
+}) {
+  const [title, setTitle] = useState(name);
+  const [body, setBody] = useState("");
+  return (
+    <form
+      className="promote"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSend(title, body);
+      }}
+    >
+      <p className="detail">
+        Promoting makes a pull request from this point, on the project&apos;s
+        remote. Your repository&apos;s own checks run as it is pushed.
+      </p>
+      <input
+        autoFocus
+        value={title}
+        aria-label="Title"
+        onChange={(event) => {
+          setTitle(event.target.value);
+        }}
+      />
+      <textarea
+        value={body}
+        rows={4}
+        aria-label="Description"
+        placeholder="What it changes, and why"
+        onChange={(event) => {
+          setBody(event.target.value);
+        }}
+      />
+      <span className="row">
+        <button type="submit" disabled={title.trim() === ""}>
+          Open pull request
+        </button>
+        <button type="button" onClick={onCancel}>
+          Cancel
+        </button>
+      </span>
+    </form>
   );
 }
 

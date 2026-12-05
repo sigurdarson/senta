@@ -29,6 +29,7 @@ import {
   isConnectionStatus,
   isPageError,
   isPreviewUrl,
+  isPullRequestUrl,
 } from "./bridge.ts";
 import { describeError, startErrorReporting } from "./error-reporting.ts";
 import { executableName } from "./platform.ts";
@@ -384,9 +385,14 @@ async function main(): Promise<void> {
     },
   });
   lockDown(window);
-  // The page may open a preview in the browser, and nothing else.
+  // The page may open a preview or a pull request in the browser, and nothing else.
   ipcMain.on(CHANNELS.preview, (_event, url: unknown) => {
     if (typeof url === "string" && isPreviewUrl(url)) {
+      void shell.openExternal(url);
+    }
+  });
+  ipcMain.on(CHANNELS.pullRequest, (_event, url: unknown) => {
+    if (typeof url === "string" && isPullRequestUrl(url)) {
       void shell.openExternal(url);
     }
   });

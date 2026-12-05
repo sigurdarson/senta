@@ -11,6 +11,7 @@ mod git;
 mod id;
 mod platform;
 mod processes;
+mod promote;
 mod recipe;
 mod resources;
 mod snapshots;
@@ -24,6 +25,9 @@ pub use address::{LISTEN_HOST, NotReady, free_port, hostname, url, wait_until_re
 pub use copies::{Copies, CopyError, Recovery};
 pub use env::{EnvCopy, EnvError, copy_env};
 pub use processes::{Pipes, ProcessError, Processes, Running, Spec, Stopped};
+pub use promote::{
+    Promotion, base_branch, forget_branch, github_login, make_branch, open_pull_request, push, slug,
+};
 pub use recipe::{
     Framework, PORT_PLACEHOLDER, RECIPE_FILE, Recipe, RecipeError, Service, command_spec,
 };

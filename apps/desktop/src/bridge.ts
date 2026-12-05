@@ -22,6 +22,8 @@ export interface Bridge {
   chooseFolder(): Promise<string | undefined>;
   /** Opens a session's preview in the person's browser. Anything but a preview address is ignored. */
   openPreview(url: string): void;
+  /** Opens a pull request in the person's browser. Anything but a pull request's address is ignored. */
+  openPullRequest(url: string): void;
 }
 
 export interface PageError {
@@ -38,12 +40,14 @@ export const CHANNELS: {
   readonly error: string;
   readonly folder: string;
   readonly preview: string;
+  readonly pullRequest: string;
 } = {
   daemon: "daemon:connection",
   status: "daemon:status",
   error: "page:error",
   folder: "dialog:folder",
   preview: "shell:preview",
+  pullRequest: "shell:pull-request",
 };
 
 /**
@@ -61,6 +65,23 @@ export function isPreviewUrl(url: string): boolean {
     parsed.hostname.endsWith(".localhost") &&
     parsed.username === "" &&
     parsed.password === ""
+  );
+}
+
+/**
+ * Whether `url` looks like a pull request's address, as the GitHub command-line tool gives it: https,
+ * with a path ending in /pull/ and a number. Only such addresses are opened in a browser.
+ */
+export function isPullRequestUrl(url: string): boolean {
+  if (!URL.canParse(url)) {
+    return false;
+  }
+  const parsed = new URL(url);
+  return (
+    parsed.protocol === "https:" &&
+    parsed.username === "" &&
+    parsed.password === "" &&
+    /^\/[^/]+\/[^/]+\/pull\/\d+\/?$/.test(parsed.pathname)
   );
 }
 

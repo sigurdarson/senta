@@ -16,7 +16,6 @@ mod terminals;
 mod token;
 mod transcript;
 
-use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -57,13 +56,15 @@ async fn main() -> ExitCode {
 /// The command line. `--reports-dir <folder>` is where panic reports go. `--data-dir <folder>` is where
 /// the daemon keeps its state and copies, defaulting to the platform's app-data folder.
 /// `--idle-stop-ms <milliseconds>` replaces the idle period, for tests. `--agent <name>=<program>`
-/// adds an agent or replaces one, and may be repeated; tests use it for the fake agent.
+/// adds an agent or replaces one, and may be repeated; tests use it for the fake agent. `--gh <word>`
+/// replaces the GitHub command-line tool with a program, and each further `--gh` adds an argument
+/// to it; tests use it for a stand-in.
 #[derive(Debug, PartialEq, Eq)]
 struct Options {
     reports_dir: Option<PathBuf>,
     data_dir: Option<PathBuf>,
     idle_stop: Duration,
-    agents: BTreeMap<String, Vec<String>>,
+    programs: sessions::Programs,
 }
 
 impl Default for Options {
@@ -72,26 +73,39 @@ impl Default for Options {
             reports_dir: None,
             data_dir: None,
             idle_stop: IDLE_STOP,
-            agents: sessions::default_agents(),
+            programs: sessions::Programs::default(),
         }
     }
 }
 
 fn options(mut args: impl Iterator<Item = OsString>) -> Result<Options, String> {
     let mut options = Options::default();
+    let mut gh: Option<Vec<String>> = None;
     while let Some(arg) = args.next() {
         let name = arg.to_string_lossy();
-        if !["--reports-dir", "--data-dir", "--idle-stop-ms", "--agent"].contains(&&*name) {
+        if ![
+            "--reports-dir",
+            "--data-dir",
+            "--idle-stop-ms",
+            "--agent",
+            "--gh",
+        ]
+        .contains(&&*name)
+        {
             return Err(format!("unknown argument {name}"));
         }
         let value = args.next().ok_or_else(|| format!("{name} needs a value"))?;
-        if name == "--agent" {
+        if name == "--gh" {
+            gh.get_or_insert_with(Vec::new)
+                .push(value.to_string_lossy().into_owned());
+        } else if name == "--agent" {
             let (agent, program) = value
                 .to_str()
                 .and_then(|text| text.split_once('='))
                 .filter(|(agent, program)| !agent.is_empty() && !program.is_empty())
                 .ok_or_else(|| format!("{name} needs <name>=<program>"))?;
             options
+                .programs
                 .agents
                 .insert(agent.to_owned(), vec![program.to_owned()]);
         } else if name == "--idle-stop-ms" {
@@ -105,6 +119,9 @@ fn options(mut args: impl Iterator<Item = OsString>) -> Result<Options, String> 
         } else {
             options.data_dir = Some(PathBuf::from(value));
         }
+    }
+    if let Some(gh) = gh {
+        options.programs.gh = gh;
     }
     Ok(options)
 }
@@ -196,7 +213,7 @@ async fn run() -> Result<(), String> {
             data_dir.join("copies"),
             snapshots,
             transcripts_dir,
-            options.agents,
+            options.programs,
             Arc::clone(&holds),
         ),
         holds,
@@ -525,6 +542,16 @@ async fn carry_out(
             session,
             snapshot,
         } => (request, none(sessions.unkeep(&session, &snapshot).await)),
+        ClientMessage::Promote {
+            request,
+            session,
+            snapshot,
+            title,
+            body,
+        } => (
+            request,
+            none(sessions.promote(&session, &snapshot, &title, &body).await),
+        ),
         ClientMessage::OpenTerminal {
             request,
             session,
@@ -578,19 +605,29 @@ mod tests {
                 reports_dir: Some(PathBuf::from("reports")),
                 data_dir: Some(PathBuf::from("data")),
                 idle_stop: Duration::from_millis(250),
-                agents: sessions::default_agents(),
+                programs: sessions::Programs::default(),
             }
         );
+    }
+
+    #[test]
+    fn replaces_the_github_tool_with_a_program_and_its_arguments() {
+        let parsed = options(args(&["--gh", "node", "--gh", "fake-gh.mjs"])).unwrap();
+        assert_eq!(parsed.programs.gh, ["node", "fake-gh.mjs"]);
+        assert_eq!(Options::default().programs.gh, ["gh"]);
     }
 
     #[test]
     fn adds_or_replaces_agents() {
         let parsed = options(args(&["--agent", "fake=/bin/fake", "--agent", "claude=/x"])).unwrap();
         assert_eq!(
-            parsed.agents.get("fake"),
+            parsed.programs.agents.get("fake"),
             Some(&vec!["/bin/fake".to_owned()])
         );
-        assert_eq!(parsed.agents.get("claude"), Some(&vec!["/x".to_owned()]));
+        assert_eq!(
+            parsed.programs.agents.get("claude"),
+            Some(&vec!["/x".to_owned()])
+        );
         for bad in ["fake", "=/bin/fake", "fake="] {
             assert!(options(args(&["--agent", bad])).is_err(), "{bad}");
         }
