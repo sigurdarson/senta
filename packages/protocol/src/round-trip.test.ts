@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { test } from "node:test";
+import { askToTerminate } from "./platform.ts";
 import {
   PROTOCOL_VERSION,
   type ClientMessage,
@@ -29,8 +30,8 @@ import {
 const repoRoot = join(import.meta.dirname, "..", "..", "..");
 const SECRET = "sk-round-trip-0123456789abcdef";
 
-/** Builds the fake agent (decision 0042) and returns where cargo put it, on any platform. */
-function buildFakeAgent(): string {
+/** Builds a program and returns where cargo put it, on any platform. */
+function built(pkg: string, name: string): string {
   const output = execFileSync(
     "cargo",
     [
@@ -38,9 +39,9 @@ function buildFakeAgent(): string {
       "--quiet",
       "--locked",
       "--package",
-      "agents",
+      pkg,
       "--bin",
-      "fake-agent",
+      name,
       "--message-format=json",
     ],
     { encoding: "utf8" },
@@ -56,20 +57,25 @@ function buildFakeAgent(): string {
       typeof message.target === "object" &&
       message.target !== null &&
       "name" in message.target &&
-      message.target.name === "fake-agent"
+      message.target.name === name
     ) {
       return message.executable;
     }
   }
-  throw new Error("cargo did not report where it built the fake agent");
+  throw new Error(`cargo did not report where it built ${name}`);
 }
 
 // Each daemon's data goes in a temporary folder, removed after the test, never the real one.
 const dataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-"));
 const idleDataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-idle-"));
 const previewDataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-preview-"));
+const signalDataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-signal-"));
 const restartDataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-restart-"));
-const fakeAgent = buildFakeAgent();
+// Built before any test runs, so compiling never counts against a test's time limit, and the
+// daemon is started itself rather than through cargo, so signals reach it.
+const daemonProgram = built("daemon", "daemon");
+// The fake agent (decision 0042).
+const fakeAgent = built("agents", "fake-agent");
 const started: ChildProcessByStdio<null, Readable, null>[] = [];
 
 function startDaemon(folder: string, ...extra: string[]) {
@@ -81,25 +87,11 @@ function startDaemonWith(
   folder: string,
   ...extra: string[]
 ) {
-  const child = spawn(
-    "cargo",
-    [
-      "run",
-      "--quiet",
-      "--locked",
-      "--package",
-      "daemon",
-      "--",
-      "--data-dir",
-      folder,
-      ...extra,
-    ],
-    {
-      stdio: ["ignore", "pipe", "inherit"],
-      // A secret the daemon must never show or store (decision 0045).
-      env: { ...process.env, SENTA_ROUND_TRIP_API_KEY: SECRET, ...environment },
-    },
-  );
+  const child = spawn(daemonProgram, ["--data-dir", folder, ...extra], {
+    stdio: ["ignore", "pipe", "inherit"],
+    // A secret the daemon must never show or store (decision 0045).
+    env: { ...process.env, SENTA_ROUND_TRIP_API_KEY: SECRET, ...environment },
+  });
   started.push(child);
   const exited = new Promise<number | null>((resolve) => {
     child.once("exit", (code) => {
@@ -764,6 +756,59 @@ await test(
 );
 
 await test(
+  "a daemon the system asks to stop stops its previews first, and nothing outlives it",
+  { timeout: 60_000 },
+  async () => {
+    const run = () => {
+      const child = spawn(
+        daemonProgram,
+        ["--data-dir", signalDataDir, "--agent", `fake=${fakeAgent}`],
+        { stdio: ["ignore", "pipe", "inherit"] },
+      );
+      started.push(child);
+      const exited = new Promise<number | null>((resolve) => {
+        child.once("exit", (code) => {
+          resolve(code);
+        });
+      });
+      return { child, exited, ready: readReady(child.stdout) };
+    };
+    const first = run();
+    const { socket, until } = await client(await first.ready);
+    send(socket, {
+      type: "startSession",
+      request: 80,
+      project: previewProject(),
+      base: "HEAD",
+      agent: "fake",
+    });
+    const { session } = (await until("sessionStarted")).message;
+    send(socket, { type: "startPreview", request: 81, session: session.id });
+    const { message } = await until(
+      "sessionChanged",
+      (m) => m.session.preview.type === "running",
+    );
+    assert.ok(message.session.preview.type === "running");
+    const url = message.session.preview.url;
+    assert.equal(await shown(url), "first");
+    assert.ok(first.child.pid !== undefined);
+    const asked = askToTerminate(first.child.pid);
+    const code = await first.exited;
+    if (asked) {
+      assert.equal(code, 0, "it stopped as asked rather than dying");
+      assert.ok(!existsSync(join(signalDataDir, "daemon.json")));
+      await assert.rejects(shown(url), "it stopped the preview before exiting");
+    }
+    // However it ended, nothing it ran survives the next start, which recovers what was left.
+    const second = run();
+    const again = await client(await second.ready);
+    send(again.socket, { type: "stop" });
+    assert.equal(await second.exited, 0);
+    await assert.rejects(shown(url), "nothing it ran outlives it");
+  },
+);
+
+await test(
   "a daemon with no client stops on its own, and not while a client is connected",
   { timeout: 30_000 },
   async () => {
@@ -944,4 +989,5 @@ for (const child of started) {
 rmSync(dataDir, { recursive: true, force: true });
 rmSync(idleDataDir, { recursive: true, force: true });
 rmSync(restartDataDir, { recursive: true, force: true });
+rmSync(signalDataDir, { recursive: true, force: true });
 rmSync(previewDataDir, { recursive: true, force: true });
