@@ -99,6 +99,21 @@ pub enum ClientMessage {
     AttachTerminal { request: u32, terminal: String },
     /// Closes a terminal, stopping what runs in it.
     CloseTerminal { request: u32, terminal: String },
+    /// Marks one of a session's snapshots as a point worth keeping, under `name`, or renames it.
+    /// Without a snapshot, the copy as it is now is snapshotted and kept. Answered by
+    /// `sessionChanged`.
+    Keep {
+        request: u32,
+        session: String,
+        snapshot: Option<String>,
+        name: String,
+    },
+    /// Takes the mark off a kept point. The snapshot itself stays.
+    Unkeep {
+        request: u32,
+        session: String,
+        snapshot: String,
+    },
     /// Asks for a session's transcript so far, redacted. Answered by `history`.
     History { request: u32, session: String },
     /// Starts a new session from one of a session's snapshots: a new copy holding that snapshot's
@@ -209,6 +224,8 @@ pub struct TerminalInfo {
 pub struct Snapshot {
     pub id: String,
     pub label: String,
+    /// The person's name for it, if they marked it as a point worth keeping (decision 0053).
+    pub kept: Option<String>,
 }
 
 /// A running agent session, in its own copy of a project.

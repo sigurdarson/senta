@@ -29,7 +29,9 @@ pub use recipe::{
 };
 pub use resources::{Machine, ResourceError, estimate, tree_memory};
 pub use snapshots::{ChangeKind, FileChange, MAX_PATCH_LINES, Snapshot, Snapshots};
-pub use store::{CopyRecord, CopyState, ProcessRecord, SessionRecord, Store, StoreError};
+pub use store::{
+    CopyRecord, CopyState, KeptPoint, ProcessRecord, SessionRecord, Store, StoreError,
+};
 pub use terminals::{Terminal, TerminalIo};
 pub use variation::{
     LaunchError, Limits, Served, Teardown, Timings, Variation, launch, serve, teardown,

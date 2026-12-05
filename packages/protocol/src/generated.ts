@@ -6,7 +6,7 @@ export type Token = string;
 
 export type DaemonReady = { port: number, token: Token, };
 
-export type ClientMessage = { "type": "hello", token: Token, protocolVersion: number, } | { "type": "stop" } | { "type": "startSession", request: number, project: string, base: string, agent: string, } | { "type": "prompt", request: number, session: string, text: string, } | { "type": "cancel", request: number, session: string, } | { "type": "discard", request: number, session: string, } | { "type": "startPreview", request: number, session: string, } | { "type": "stopPreview", request: number, session: string, } | { "type": "changes", request: number, session: string, from: string, to: string, } | { "type": "openTerminal", request: number, session: string, cols: number, rows: number, } | { "type": "terminalInput", terminal: string, data: string, } | { "type": "resizeTerminal", terminal: string, cols: number, rows: number, } | { "type": "attachTerminal", request: number, terminal: string, } | { "type": "closeTerminal", request: number, terminal: string, } | { "type": "history", request: number, session: string, } | { "type": "fork", request: number, session: string, snapshot: string, } | { "type": "restore", request: number, session: string, snapshot: string, };
+export type ClientMessage = { "type": "hello", token: Token, protocolVersion: number, } | { "type": "stop" } | { "type": "startSession", request: number, project: string, base: string, agent: string, } | { "type": "prompt", request: number, session: string, text: string, } | { "type": "cancel", request: number, session: string, } | { "type": "discard", request: number, session: string, } | { "type": "startPreview", request: number, session: string, } | { "type": "stopPreview", request: number, session: string, } | { "type": "changes", request: number, session: string, from: string, to: string, } | { "type": "openTerminal", request: number, session: string, cols: number, rows: number, } | { "type": "terminalInput", terminal: string, data: string, } | { "type": "resizeTerminal", terminal: string, cols: number, rows: number, } | { "type": "attachTerminal", request: number, terminal: string, } | { "type": "closeTerminal", request: number, terminal: string, } | { "type": "keep", request: number, session: string, snapshot: string | null, name: string, } | { "type": "unkeep", request: number, session: string, snapshot: string, } | { "type": "history", request: number, session: string, } | { "type": "fork", request: number, session: string, snapshot: string, } | { "type": "restore", request: number, session: string, snapshot: string, };
 
 export type DaemonMessage = { "type": "welcome", protocolVersion: number, daemonVersion: string, } | { "type": "rejected", reason: RejectReason, } | { "type": "state", agents: Array<string>, sessions: Array<Session>, terminals: Array<TerminalInfo>, } | { "type": "terminalOpened", request: number, terminal: TerminalInfo, } | { "type": "terminalOutput", terminal: string, data: string, } | { "type": "terminalAttached", request: number, terminal: string, data: string, } | { "type": "terminalClosed", terminal: string, session: string, } | { "type": "failed", request: number, reason: string, } | { "type": "sessionStarted", request: number, session: Session, } | { "type": "transcript", session: string, index: number, entry: TranscriptEntry, } | { "type": "history", request: number, session: string, entries: Array<TranscriptEntry>, } | { "type": "turnEnded", session: string, outcome: TurnOutcome, } | { "type": "sessionEnded", session: string, reason: string, } | { "type": "sessionChanged", session: Session, } | { "type": "changes", request: number, session: string, from: string, to: string, files: Array<FileChange>, } | { "type": "snapshot", session: string, snapshot: Snapshot, } | { "type": "restored", session: string, snapshot: string, };
 
@@ -35,7 +35,11 @@ preview: Preview,
  */
 snapshots: Array<Snapshot>, };
 
-export type Snapshot = { id: string, label: string, };
+export type Snapshot = { id: string, label: string, 
+/**
+ * The person's name for it, if they marked it as a point worth keeping (decision 0053).
+ */
+kept: string | null, };
 
 export type Preview = { "type": "stopped" } | { "type": "starting" } | { "type": "running", url: string, } | { "type": "failed", reason: string, };
 

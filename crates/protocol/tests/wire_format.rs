@@ -65,13 +65,14 @@ fn session_events() -> Result<(), serde_json::Error> {
                 snapshots: vec![Snapshot {
                     id: "c0".into(),
                     label: "start".into(),
+                    kept: Some("good".into()),
                 }],
             },
         },
         &json!({ "type": "sessionStarted", "request": 7, "session": {
             "id": "abc", "agent": "claude", "project": "/p", "base": "main", "busy": false, "active": true, "forkedFrom": null,
             "preview": { "type": "running", "url": "http://abc.localhost:4000/" },
-            "snapshots": [{ "id": "c0", "label": "start" }] } }),
+            "snapshots": [{ "id": "c0", "label": "start", "kept": "good" }] } }),
     )?;
     round_trip(
         &DaemonMessage::Transcript {

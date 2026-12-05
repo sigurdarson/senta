@@ -511,6 +511,20 @@ async fn carry_out(
         ClientMessage::Discard { request, session } => {
             (request, none(sessions.discard(&session).await))
         }
+        ClientMessage::Keep {
+            request,
+            session,
+            snapshot,
+            name,
+        } => (
+            request,
+            none(sessions.keep(&session, snapshot, &name).await),
+        ),
+        ClientMessage::Unkeep {
+            request,
+            session,
+            snapshot,
+        } => (request, none(sessions.unkeep(&session, &snapshot).await)),
         ClientMessage::OpenTerminal {
             request,
             session,

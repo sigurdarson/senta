@@ -1006,6 +1006,67 @@ await test(
     const [agentSession, texts] = before.said.split(" ");
     assert.equal(texts, "1");
     await prompted(one.socket, one.until, session.id, "write resumed.txt kept");
+
+    // A point worth keeping: the copy as it is now, then renamed; an earlier one, then unmarked.
+    const keptNow = async (
+      request: number,
+      name: string,
+      snapshot: string | null,
+    ) => {
+      send(one.socket, {
+        type: "keep",
+        request,
+        session: session.id,
+        snapshot,
+        name,
+      });
+      return (
+        await one.until(
+          "sessionChanged",
+          (m) =>
+            m.session.id === session.id &&
+            m.session.snapshots.some((s) => s.kept === name.trim()),
+        )
+      ).message.session.snapshots;
+    };
+    const afterKeep = await keptNow(100, "  resumed file written  ", null);
+    const kept = afterKeep.find((s) => s.kept === "resumed file written");
+    assert.ok(kept !== undefined);
+    assert.equal(
+      kept.label,
+      "turn 2",
+      "nothing changed since the last turn, so it is kept",
+    );
+    await keptNow(101, "the good one", kept.id);
+    const start = afterKeep[0];
+    assert.ok(start !== undefined);
+    await keptNow(102, "the beginning", start.id);
+    send(one.socket, {
+      type: "unkeep",
+      request: 103,
+      session: session.id,
+      snapshot: start.id,
+    });
+    await one.until(
+      "sessionChanged",
+      (m) => m.session.snapshots[0]?.kept === null,
+    );
+    for (const [request, name, snapshot] of [
+      [104, "   ", null],
+      [105, "x", "nope"],
+    ] as const) {
+      send(one.socket, {
+        type: "keep",
+        request,
+        session: session.id,
+        snapshot,
+        name,
+      });
+      await assert.rejects(
+        one.until("sessionChanged", () => false),
+        /refused/,
+      );
+    }
     send(one.socket, { type: "stop" });
     assert.equal(await first.exited, 0);
 
@@ -1016,6 +1077,13 @@ await test(
     assert.ok(back !== undefined, "the session is listed again");
     assert.equal(back.active, false);
     assert.ok(back.snapshots.some((s) => s.label === "turn 2"));
+    assert.deepEqual(
+      back.snapshots.flatMap((s) =>
+        s.kept === null ? [] : [[s.label, s.kept]],
+      ),
+      [["turn 2", "the good one"]],
+      "kept points survive a restart",
+    );
     send(two.socket, { type: "history", request: 2, session: session.id });
     const history = (await two.until("history")).message.entries;
     assert.ok(history.some((e) => e.type === "prompt" && e.text === "whoami"));

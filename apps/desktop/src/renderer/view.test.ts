@@ -13,7 +13,7 @@ function session(id: string, changes: Partial<Session> = {}): Session {
     active: true,
     forkedFrom: null,
     preview: { type: "stopped" },
-    snapshots: [{ id: `${id}-0`, label: "start" }],
+    snapshots: [{ id: `${id}-0`, label: "start", kept: null }],
     ...changes,
   };
 }
@@ -58,7 +58,7 @@ await test("a turn is busy from its prompt until it ends, and its snapshot is ad
     {
       type: "snapshot",
       session: "a",
-      snapshot: { id: "a-1", label: "turn 1" },
+      snapshot: { id: "a-1", label: "turn 1", kept: null },
     },
     { type: "turnEnded", session: "a", outcome: { type: "completed" } },
   ] satisfies DaemonMessage[];

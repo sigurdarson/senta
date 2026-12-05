@@ -305,14 +305,92 @@ function PreviewControl({
 
 function Snapshots({ client, session }: { client: Client; session: Session }) {
   const newestFirst = [...session.snapshots].reverse();
+  // The snapshot being named for keeping, or "now" for the copy as it is now.
+  const [naming, setNaming] = useState<string | undefined>(undefined);
+  const keep = (snapshot: string | null, name: string): void => {
+    client.send((request) => ({
+      type: "keep",
+      request,
+      session: session.id,
+      snapshot,
+      name,
+    }));
+    setNaming(undefined);
+  };
   return (
     <section aria-label="Snapshots">
       <h2>Snapshots</h2>
+      {naming === "now" ? (
+        <NameField
+          placeholder="What makes this worth keeping?"
+          onDone={(name) => {
+            keep(null, name);
+          }}
+          onCancel={() => {
+            setNaming(undefined);
+          }}
+        />
+      ) : (
+        <button
+          disabled={session.busy}
+          onClick={() => {
+            setNaming("now");
+          }}
+        >
+          Keep the current state…
+        </button>
+      )}
       <ul className="snapshots">
         {newestFirst.map((snapshot, index) => (
-          <li key={snapshot.id}>
-            <span>{snapshot.label}</span>
+          <li
+            key={snapshot.id}
+            className={snapshot.kept === null ? "" : "kept"}
+          >
+            {naming === snapshot.id ? (
+              <NameField
+                initial={snapshot.kept ?? ""}
+                placeholder="Name this point"
+                onDone={(name) => {
+                  keep(snapshot.id, name);
+                }}
+                onCancel={() => {
+                  setNaming(undefined);
+                }}
+              />
+            ) : (
+              <span>
+                {snapshot.kept === null ? (
+                  snapshot.label
+                ) : (
+                  <>
+                    <strong>★ {snapshot.kept}</strong>{" "}
+                    <span className="detail-inline">{snapshot.label}</span>
+                  </>
+                )}
+              </span>
+            )}
             <span className="row">
+              <button
+                onClick={() => {
+                  setNaming(snapshot.id);
+                }}
+              >
+                {snapshot.kept === null ? "Keep…" : "Rename…"}
+              </button>
+              {snapshot.kept !== null && (
+                <button
+                  onClick={() => {
+                    client.send((request) => ({
+                      type: "unkeep",
+                      request,
+                      session: session.id,
+                      snapshot: snapshot.id,
+                    }));
+                  }}
+                >
+                  Unkeep
+                </button>
+              )}
               {index > 0 && (
                 <button
                   disabled={session.busy}
@@ -345,5 +423,49 @@ function Snapshots({ client, session }: { client: Client; session: Session }) {
         ))}
       </ul>
     </section>
+  );
+}
+
+function NameField({
+  initial = "",
+  placeholder,
+  onDone,
+  onCancel,
+}: {
+  initial?: string;
+  placeholder: string;
+  onDone: (name: string) => void;
+  onCancel: () => void;
+}) {
+  const [name, setName] = useState(initial);
+  return (
+    <form
+      className="row"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onDone(name);
+      }}
+    >
+      <input
+        autoFocus
+        value={name}
+        maxLength={100}
+        placeholder={placeholder}
+        onChange={(event) => {
+          setName(event.target.value);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            onCancel();
+          }
+        }}
+      />
+      <button type="submit" disabled={name.trim() === ""}>
+        Keep
+      </button>
+      <button type="button" onClick={onCancel}>
+        Cancel
+      </button>
+    </form>
   );
 }
