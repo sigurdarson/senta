@@ -11,6 +11,7 @@ export type {
   RejectReason,
   Session,
   Snapshot,
+  TerminalInfo,
   Token,
   ToolStatus,
   TranscriptEntry,

@@ -1,7 +1,13 @@
 // One session: its transcript, a prompt, its preview, and its snapshots to restore or fork from.
 
-import { useEffect, useState, type SubmitEvent } from "react";
-import type { Session, TranscriptEntry, TurnOutcome } from "@senta/protocol";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
+import type {
+  Session,
+  TerminalInfo,
+  TranscriptEntry,
+  TurnOutcome,
+} from "@senta/protocol";
+import { TerminalView } from "./TerminalView.tsx";
 import { isPreviewUrl, type Bridge } from "../bridge.ts";
 import { blocks, type Block } from "./blocks.ts";
 import { Changes } from "./Changes.tsx";
@@ -15,6 +21,7 @@ export function SessionDetail({
   transcript,
   outcome,
   changes,
+  terminals,
 }: {
   client: Client;
   api: Bridge;
@@ -22,21 +29,96 @@ export function SessionDetail({
   transcript: readonly (TranscriptEntry | undefined)[] | undefined;
   outcome: TurnOutcome | undefined;
   changes: View["changes"][string] | undefined;
+  terminals: readonly TerminalInfo[];
 }) {
   const id = session.id;
-  const known = transcript !== undefined;
+  // Which tab is shown: the agent, or one of the session's terminals.
+  const [tab, setTab] = useState<string | undefined>(undefined);
+  const shown = terminals.find((terminal) => terminal.id === tab);
+  // A terminal this page asked for is shown as soon as it opens.
+  const [opening, setOpening] = useState<number | undefined>(undefined);
+  const known = useRef(new Set(terminals.map((terminal) => terminal.id)));
+  useEffect(() => {
+    const fresh = terminals.find((terminal) => !known.current.has(terminal.id));
+    known.current = new Set(terminals.map((terminal) => terminal.id));
+    if (opening !== undefined && fresh !== undefined) {
+      setTab(fresh.id);
+      setOpening(undefined);
+    }
+  }, [terminals, opening]);
+  const hasHistory = transcript !== undefined;
   // A session's earlier turns are asked for once, when it is first shown.
   useEffect(() => {
-    if (!known) {
+    if (!hasHistory) {
       client.send((request) => ({ type: "history", request, session: id }));
     }
-  }, [client, id, known]);
+  }, [client, id, hasHistory]);
 
   return (
     <section className="pane" aria-label="Session">
-      <Transcript blocks={blocks(transcript ?? [])} />
-      <Ending outcome={session.busy ? undefined : outcome} />
-      <Prompt client={client} session={session} />
+      <nav className="tabs" aria-label="Tabs">
+        <button
+          className={shown === undefined ? "tab chosen" : "tab"}
+          onClick={() => {
+            setTab(undefined);
+          }}
+        >
+          Agent
+        </button>
+        {terminals.map((terminal, index) => (
+          <span
+            key={terminal.id}
+            className={shown?.id === terminal.id ? "tab chosen" : "tab"}
+          >
+            <button
+              className="tab-label"
+              onClick={() => {
+                setTab(terminal.id);
+              }}
+            >
+              Terminal {index + 1}
+            </button>
+            <button
+              className="tab-close"
+              aria-label={`Close terminal ${String(index + 1)}`}
+              onClick={() => {
+                client.send((request) => ({
+                  type: "closeTerminal",
+                  request,
+                  terminal: terminal.id,
+                }));
+              }}
+            >
+              ×
+            </button>
+          </span>
+        ))}
+        <button
+          className="tab"
+          aria-label="New terminal"
+          onClick={() => {
+            const request = client.send((r) => ({
+              type: "openTerminal",
+              request: r,
+              session: id,
+              cols: 80,
+              rows: 24,
+            }));
+            setOpening(request);
+          }}
+        >
+          +
+        </button>
+      </nav>
+      {shown === undefined ? (
+        <>
+          <Transcript blocks={blocks(transcript ?? [])} />
+          <Ending outcome={session.busy ? undefined : outcome} />
+          <Prompt client={client} session={session} />
+        </>
+      ) : (
+        <TerminalView key={shown.id} client={client} terminal={shown.id} />
+      )}
       <PreviewControl client={client} api={api} session={session} />
       <Changes client={client} session={session} shown={changes} />
       <Snapshots client={client} session={session} />

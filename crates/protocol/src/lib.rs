@@ -78,6 +78,27 @@ pub enum ClientMessage {
         from: String,
         to: String,
     },
+    /// Opens a terminal in a session's copy, `cols` by `rows` characters (decision 0052). Answered
+    /// by `terminalOpened`, to every client.
+    OpenTerminal {
+        request: u32,
+        session: String,
+        cols: u16,
+        rows: u16,
+    },
+    /// What was typed into a terminal.
+    TerminalInput { terminal: String, data: String },
+    /// A terminal's new size, as its window changed.
+    ResizeTerminal {
+        terminal: String,
+        cols: u16,
+        rows: u16,
+    },
+    /// Asks for what a terminal printed recently, to show it from where it is now. Answered by
+    /// `terminalAttached`, to this client only.
+    AttachTerminal { request: u32, terminal: String },
+    /// Closes a terminal, stopping what runs in it.
+    CloseTerminal { request: u32, terminal: String },
     /// Asks for a session's transcript so far, redacted. Answered by `history`.
     History { request: u32, session: String },
     /// Starts a new session from one of a session's snapshots: a new copy holding that snapshot's
@@ -115,7 +136,24 @@ pub enum DaemonMessage {
     State {
         agents: Vec<String>,
         sessions: Vec<Session>,
+        terminals: Vec<TerminalInfo>,
     },
+    /// A terminal opened. Sent to every client; `request` is the one that asked for it.
+    TerminalOpened {
+        request: u32,
+        terminal: TerminalInfo,
+    },
+    /// What a terminal printed. Sent to every client. Not redacted, and never stored (decision
+    /// 0052).
+    TerminalOutput { terminal: String, data: String },
+    /// What a terminal printed recently, so it can be shown from where it is now.
+    TerminalAttached {
+        request: u32,
+        terminal: String,
+        data: String,
+    },
+    /// A terminal closed: asked to, or its shell exited. Sent to every client.
+    TerminalClosed { terminal: String, session: String },
     /// A request could not be carried out. Sent only to the client that made it.
     Failed { request: u32, reason: String },
     /// A session started. Sent to every client; `request` is the one that asked for it.
@@ -155,6 +193,14 @@ pub enum DaemonMessage {
     Snapshot { session: String, snapshot: Snapshot },
     /// A session's copy was put back as it was at `snapshot`. Sent to every client.
     Restored { session: String, snapshot: String },
+}
+
+/// A terminal, in a session's copy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalInfo {
+    pub id: String,
+    pub session: String,
 }
 
 /// A snapshot of a session's copy, taken after a turn or around a restore (decision 0044).
@@ -323,6 +369,7 @@ pub fn typescript() -> String {
         Session::decl(&cfg),
         Snapshot::decl(&cfg),
         Preview::decl(&cfg),
+        TerminalInfo::decl(&cfg),
         FileChange::decl(&cfg),
         ChangeKind::decl(&cfg),
         TranscriptEntry::decl(&cfg),

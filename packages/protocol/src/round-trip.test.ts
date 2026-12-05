@@ -731,6 +731,91 @@ await test(
 );
 
 await test(
+  "a terminal runs in a session's copy, echoes what is typed, and closes cleanly",
+  { timeout: 60_000 },
+  async () => {
+    assert.ok(ready !== undefined);
+    const { socket, until } = await client(ready);
+    send(socket, {
+      type: "startSession",
+      request: 90,
+      project: previewProject(),
+      base: "HEAD",
+      agent: "fake",
+    });
+    const { session } = (await until("sessionStarted", (m) => m.request === 90))
+      .message;
+    const open = async (request: number) => {
+      send(socket, {
+        type: "openTerminal",
+        request,
+        session: session.id,
+        cols: 80,
+        rows: 24,
+      });
+      return (await until("terminalOpened", (m) => m.request === request))
+        .message.terminal;
+    };
+    const terminal = await open(91);
+    assert.equal(terminal.session, session.id);
+    // Each line suits Unix shells or cmd; the one a shell does not know does no harm. The marker's
+    // value, which is the terminal's id, appears only in the shell's output, not in what was typed.
+    for (const line of [
+      "echo $SENTA_PROCESS_TREE",
+      "echo %SENTA_PROCESS_TREE%",
+    ]) {
+      send(socket, {
+        type: "terminalInput",
+        terminal: terminal.id,
+        data: `${line}\r`,
+      });
+    }
+    send(socket, {
+      type: "resizeTerminal",
+      terminal: terminal.id,
+      cols: 100,
+      rows: 30,
+    });
+    let printed = "";
+    while (!printed.includes(terminal.id)) {
+      printed += (
+        await until("terminalOutput", (m) => m.terminal === terminal.id)
+      ).message.data;
+    }
+    send(socket, {
+      type: "attachTerminal",
+      request: 92,
+      terminal: terminal.id,
+    });
+    const attached = (await until("terminalAttached", (m) => m.request === 92))
+      .message.data;
+    assert.ok(
+      attached.includes(terminal.id),
+      "recent output is kept for later",
+    );
+
+    send(socket, {
+      type: "terminalInput",
+      terminal: terminal.id,
+      data: "exit\r",
+    });
+    await until("terminalClosed", (m) => m.terminal === terminal.id);
+    send(socket, {
+      type: "terminalInput",
+      terminal: terminal.id,
+      data: "too late\r",
+    });
+
+    // Discarding the session closes its terminals.
+    const second = await open(93);
+    send(socket, { type: "discard", request: 94, session: session.id });
+    await until("terminalClosed", (m) => m.terminal === second.id);
+    await until("sessionEnded", (m) => m.session === session.id);
+    socket.close();
+  },
+);
+
+await test(
   "a stop from a welcomed client stops the daemon, its agents and previews, and removes its connection file",
   { timeout: 30_000 },
   async () => {

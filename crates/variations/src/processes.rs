@@ -113,7 +113,7 @@ pub struct Stopped {
 }
 
 /// The environment variable that marks every process of a tree with the tree's id.
-const MARKER: &str = "SENTA_PROCESS_TREE";
+pub(crate) const MARKER: &str = "SENTA_PROCESS_TREE";
 
 /// Processes whose environment carries `id` as the tree marker. Only the marker is compared; no
 /// other value from any process's environment is kept or shown.
@@ -139,6 +139,36 @@ fn marked_processes(id: &str) -> Vec<u32> {
         .collect()
 }
 
+/// Stops what a tree left behind once its first process is gone: descendants that were seen and
+/// are still alive, which had left the tree's group, and any process carrying the tree's marker.
+/// Returns the processes it stopped, and those still alive afterwards, which must be none.
+pub(crate) fn sweep(id: &str, seen: &BTreeSet<u32>) -> (Vec<u32>, Vec<u32>) {
+    // A detached descendant outlives its group; the recorded ids catch it.
+    let deadline = Instant::now() + AFTER_KILL;
+    let mut alive: Vec<u32> = seen
+        .iter()
+        .copied()
+        .filter(|pid| platform::is_alive(*pid))
+        .collect();
+    for pid in &alive {
+        platform::kill(*pid);
+    }
+    // A helper started during shutdown may have left the group and been orphaned before it was
+    // ever seen; its inherited marker still identifies it.
+    for pid in marked_processes(id) {
+        if !alive.contains(&pid) {
+            platform::kill(pid);
+            alive.push(pid);
+        }
+    }
+    let escaped = alive.clone();
+    while !alive.is_empty() && Instant::now() < deadline {
+        std::thread::sleep(POLL);
+        alive.retain(|pid| platform::is_alive(*pid));
+    }
+    (escaped, alive)
+}
+
 pub struct Processes<'a> {
     store: &'a Store,
 }
@@ -150,6 +180,15 @@ impl<'a> Processes<'a> {
     #[must_use]
     pub fn new(store: &'a Store) -> Self {
         Self { store }
+    }
+
+    /// Records a tree started some other way, such as a terminal, so recovery can find it.
+    pub(crate) fn store_process(&self, record: &ProcessRecord) -> Result<(), ProcessError> {
+        Ok(self.store.insert_process(record)?)
+    }
+
+    pub(crate) fn forget_process(&self, id: &str) -> Result<(), ProcessError> {
+        Ok(self.store.delete_process(id)?)
     }
 
     /// Starts `spec` as a contained tree and records it.
@@ -243,31 +282,7 @@ impl<'a> Processes<'a> {
             let _ = running.child.kill();
         }
         stopped.exit = running.child.wait().ok();
-        // A detached descendant outlives its group; the recorded ids catch it.
-        let deadline = Instant::now() + AFTER_KILL;
-        let mut alive: Vec<u32> = running
-            .seen
-            .iter()
-            .copied()
-            .filter(|pid| platform::is_alive(*pid))
-            .collect();
-        for pid in &alive {
-            platform::kill(*pid);
-        }
-        // A helper started during shutdown may have left the group and been orphaned before it was
-        // ever seen; its inherited marker still identifies it.
-        for pid in marked_processes(&running.id) {
-            if !alive.contains(&pid) {
-                platform::kill(pid);
-                alive.push(pid);
-            }
-        }
-        stopped.escaped.clone_from(&alive);
-        while !alive.is_empty() && Instant::now() < deadline {
-            std::thread::sleep(POLL);
-            alive.retain(|pid| platform::is_alive(*pid));
-        }
-        stopped.survivors = alive;
+        (stopped.escaped, stopped.survivors) = sweep(&running.id, &running.seen);
         self.store.delete_process(&running.id)?;
         Ok(stopped)
     }
@@ -314,18 +329,18 @@ impl<'a> Processes<'a> {
     }
 }
 
-fn program_name(program: &Path) -> String {
+pub(crate) fn program_name(program: &Path) -> String {
     program.file_stem().map_or_else(
         || program.to_string_lossy().into_owned(),
         |name| name.to_string_lossy().into_owned(),
     )
 }
 
-fn new_id() -> Result<String, ProcessError> {
+pub(crate) fn new_id() -> Result<String, ProcessError> {
     crate::id::random_hex::<6>().map_err(ProcessError::Random)
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     let since_epoch = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
