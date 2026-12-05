@@ -777,10 +777,25 @@ await test(
       rows: 30,
     });
     let printed = "";
+    const deadline = Date.now() + 30_000;
     while (!printed.includes(terminal.id)) {
-      const data = (
-        await until("terminalOutput", (m) => m.terminal === terminal.id)
-      ).message.data;
+      const left = deadline - Date.now();
+      const next = await Promise.race([
+        until("terminalOutput", (m) => m.terminal === terminal.id),
+        new Promise<undefined>((resolve) =>
+          setTimeout(
+            () => {
+              resolve(undefined);
+            },
+            Math.max(left, 0),
+          ),
+        ),
+      ]);
+      assert.ok(
+        next !== undefined,
+        `the terminal never printed its marker; it printed ${JSON.stringify(printed)}`,
+      );
+      const data = next.message.data;
       // Windows asks where the cursor is as a terminal starts, and waits for the answer, which the
       // window's terminal gives in the app.
       if (data.includes("\u001b[6n")) {

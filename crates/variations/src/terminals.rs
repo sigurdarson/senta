@@ -295,12 +295,17 @@ mod tests {
             &input,
             "node -e \"process.on('SIGHUP', () => {}); setTimeout(() => {}, 60000)\"",
         );
+        // Found by the marker every process in the terminal carries, which works on every platform,
+        // leaving out the shell itself.
+        let shell = terminal.child.process_id();
         let deadline = Instant::now() + Duration::from_secs(20);
-        while terminal.seen.is_empty() && Instant::now() < deadline {
+        let mut children = Vec::new();
+        while children.is_empty() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));
             terminal.observe();
+            children = crate::processes::marked_processes(terminal.id());
+            children.retain(|pid| Some(*pid) != shell);
         }
-        let children: Vec<u32> = terminal.seen.iter().copied().collect();
         assert!(!children.is_empty(), "the program started under the shell");
         let stopped = processes.close_terminal(terminal).unwrap();
         assert_eq!(stopped.survivors, Vec::<u32>::new());
