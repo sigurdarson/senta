@@ -1,4 +1,6 @@
-// One session: its transcript, a prompt, its preview, and its snapshots to restore or fork from.
+// The centre column for one session: its title and menu, its tabs (the agent and its terminals), the
+// conversation or a terminal, and a status row (decision 0055). The preview, changes and snapshots
+// are in the right panel, whose parts are here too.
 
 import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import type {
@@ -10,29 +12,21 @@ import type {
 import { TerminalView } from "./TerminalView.tsx";
 import { isPreviewUrl, type Bridge } from "../bridge.ts";
 import { blocks, type Block } from "./blocks.ts";
-import { Changes } from "./Changes.tsx";
 import type { Client } from "./client.ts";
-import type { View } from "./view.ts";
+import { baseName, sessionLabel, sessionState } from "./sessions.ts";
 
 export function SessionDetail({
   client,
-  api,
   session,
   transcript,
   outcome,
-  changes,
   terminals,
-  problems,
 }: {
   client: Client;
-  api: Bridge;
   session: Session;
   transcript: readonly (TranscriptEntry | undefined)[] | undefined;
   outcome: TurnOutcome | undefined;
-  changes: View["changes"][string] | undefined;
   terminals: readonly TerminalInfo[];
-  /** The newest problem's request, so a request waiting on an answer can stop waiting. */
-  problems: number;
 }) {
   const id = session.id;
   // Which tab is shown: the agent, or one of the session's terminals.
@@ -58,7 +52,8 @@ export function SessionDetail({
   }, [client, id, hasHistory]);
 
   return (
-    <section className="pane" aria-label="Session">
+    <section className="centre" aria-label="Session">
+      <TitleRow client={client} session={session} />
       <nav className="tabs" aria-label="Tabs">
         <button
           className={shown === undefined ? "tab chosen" : "tab"}
@@ -66,7 +61,7 @@ export function SessionDetail({
             setTab(undefined);
           }}
         >
-          Agent
+          <span className={`dot ${sessionState(session)}`} /> Agent
         </button>
         {terminals.map((terminal, index) => (
           <span
@@ -79,7 +74,7 @@ export function SessionDetail({
                 setTab(terminal.id);
               }}
             >
-              Terminal {index + 1}
+              <span className="glyph">›_</span> Terminal {index + 1}
             </button>
             <button
               className="tab-close"
@@ -97,8 +92,9 @@ export function SessionDetail({
           </span>
         ))}
         <button
-          className="tab"
+          className="icon-button"
           aria-label="New terminal"
+          title="New terminal"
           onClick={() => {
             const request = client.send((r) => ({
               type: "openTerminal",
@@ -113,24 +109,132 @@ export function SessionDetail({
           +
         </button>
       </nav>
-      {shown === undefined ? (
-        <>
-          <Transcript blocks={blocks(transcript ?? [])} />
-          <Ending outcome={session.busy ? undefined : outcome} />
-          <Prompt client={client} session={session} />
-        </>
-      ) : (
-        <TerminalView key={shown.id} client={client} terminal={shown.id} />
-      )}
-      <PreviewControl client={client} api={api} session={session} />
-      <Changes client={client} session={session} shown={changes} />
-      <Snapshots
-        client={client}
-        api={api}
-        session={session}
-        problems={problems}
-      />
+      <div className="body">
+        {shown === undefined ? (
+          <>
+            <Transcript blocks={blocks(transcript ?? [])} />
+            <Ending outcome={session.busy ? undefined : outcome} />
+            <Prompt client={client} session={session} />
+          </>
+        ) : (
+          <TerminalView key={shown.id} client={client} terminal={shown.id} />
+        )}
+      </div>
+      <StatusRow session={session} terminals={terminals.length} />
     </section>
+  );
+}
+
+function TitleRow({ client, session }: { client: Client; session: Session }) {
+  // Discarding removes the session's copy and all its work, so it takes a second click.
+  const [menu, setMenu] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <header className="title-row">
+      <span className="title-main">{sessionLabel(session)}</span>
+      <span className="title-dim">{baseName(session.project)}</span>
+      <span className="title-dim small">from {session.base}</span>
+      {session.forkedFrom !== null && (
+        <span className="title-dim small">
+          forked from {session.forkedFrom.slice(0, 6)}
+        </span>
+      )}
+      <span className="spacer" />
+      <span className="menu-anchor">
+        <button
+          className="icon-button"
+          aria-label="Session menu"
+          aria-expanded={menu}
+          onClick={() => {
+            setMenu((was) => !was);
+            setConfirming(false);
+          }}
+        >
+          ···
+        </button>
+        {menu && (
+          <div className="popover" role="menu">
+            {confirming ? (
+              <>
+                <p className="detail">
+                  This removes the session&apos;s copy and all its work.
+                </p>
+                <button
+                  className="danger"
+                  role="menuitem"
+                  onClick={() => {
+                    client.send((request) => ({
+                      type: "discard",
+                      request,
+                      session: session.id,
+                    }));
+                    setMenu(false);
+                  }}
+                >
+                  Discard its work
+                </button>
+              </>
+            ) : (
+              <button
+                role="menuitem"
+                disabled={session.busy}
+                onClick={() => {
+                  setConfirming(true);
+                }}
+              >
+                Discard session…
+              </button>
+            )}
+          </div>
+        )}
+      </span>
+    </header>
+  );
+}
+
+function StatusRow({
+  session,
+  terminals,
+}: {
+  session: Session;
+  terminals: number;
+}) {
+  const state = sessionState(session);
+  const kept = session.snapshots.filter((s) => s.kept !== null).length;
+  return (
+    <footer className="status-row">
+      <span className={`status-${state}`}>
+        {state === "working"
+          ? `${session.agent} is working`
+          : state === "ready"
+            ? `${session.agent} is ready`
+            : state === "failed"
+              ? "The preview failed"
+              : `${session.agent} starts with the next prompt`}
+      </span>
+      <span className="sep">·</span>
+      <span>
+        {session.snapshots.length} snapshot
+        {session.snapshots.length === 1 ? "" : "s"}
+        {kept > 0 && `, ${String(kept)} kept`}
+      </span>
+      {terminals > 0 && (
+        <>
+          <span className="sep">·</span>
+          <span>
+            {terminals} terminal{terminals === 1 ? "" : "s"}
+          </span>
+        </>
+      )}
+      <span className="spacer" />
+      <span className="dim">
+        {session.preview.type === "running"
+          ? "Preview running"
+          : session.preview.type === "starting"
+            ? "Preview starting…"
+            : ""}
+      </span>
+    </footer>
   );
 }
 
@@ -237,7 +341,7 @@ function Prompt({ client, session }: { client: Client; session: Session }) {
   );
 }
 
-function PreviewControl({
+export function PreviewControl({
   client,
   api,
   session,
@@ -256,7 +360,6 @@ function PreviewControl({
       : undefined;
   return (
     <section aria-label="Preview">
-      <h2>Preview</h2>
       <p className={preview.type === "failed" ? "failed" : "detail"}>
         {preview.type === "stopped" && "Not running."}
         {preview.type === "starting" &&
@@ -311,7 +414,7 @@ function PreviewControl({
   );
 }
 
-function Snapshots({
+export function Snapshots({
   client,
   api,
   session,
@@ -344,7 +447,6 @@ function Snapshots({
   };
   return (
     <section aria-label="Snapshots">
-      <h2>Snapshots</h2>
       {naming === "now" ? (
         <NameField
           placeholder="What makes this worth keeping?"
