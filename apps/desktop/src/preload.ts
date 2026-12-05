@@ -34,6 +34,9 @@ const bridge: Bridge = {
   openPreview: (url: string) => {
     ipcRenderer.send(CHANNELS.preview, url);
   },
+  openPullRequest: (url: string) => {
+    ipcRenderer.send(CHANNELS.pullRequest, url);
+  },
   chooseFolder: async (): Promise<string | undefined> => {
     const chosen: unknown = await ipcRenderer.invoke(CHANNELS.folder);
     return typeof chosen === "string" ? chosen : undefined;

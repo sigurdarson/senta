@@ -8,6 +8,7 @@ export type {
   DaemonReady,
   DaemonMessage,
   Preview,
+  Promoted,
   RejectReason,
   Session,
   Snapshot,

@@ -108,6 +108,16 @@ pub enum ClientMessage {
         snapshot: Option<String>,
         name: String,
     },
+    /// Promotes a kept point: its files become one commit on a new branch in the project, pushed,
+    /// with a pull request titled `title` (decision 0054). Answered by `sessionChanged` once the
+    /// pull request is open, or by `failed`.
+    Promote {
+        request: u32,
+        session: String,
+        snapshot: String,
+        title: String,
+        body: String,
+    },
     /// Takes the mark off a kept point. The snapshot itself stays.
     Unkeep {
         request: u32,
@@ -226,6 +236,16 @@ pub struct Snapshot {
     pub label: String,
     /// The person's name for it, if they marked it as a point worth keeping (decision 0053).
     pub kept: Option<String>,
+    /// Where it was promoted to, if it was (decision 0054).
+    pub promoted: Option<Promoted>,
+}
+
+/// A kept point's promotion: its branch, pushed, and its pull request once one is open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Promoted {
+    pub branch: String,
+    pub url: Option<String>,
 }
 
 /// A running agent session, in its own copy of a project.
@@ -387,6 +407,7 @@ pub fn typescript() -> String {
         Snapshot::decl(&cfg),
         Preview::decl(&cfg),
         TerminalInfo::decl(&cfg),
+        Promoted::decl(&cfg),
         FileChange::decl(&cfg),
         ChangeKind::decl(&cfg),
         TranscriptEntry::decl(&cfg),
