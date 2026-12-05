@@ -148,7 +148,7 @@ impl Terminals {
             // The output ended: the shell exited, or the terminal was closed.
             this.close(&forward_id).await;
         });
-        tokio::spawn(observe(Arc::clone(&terminal)));
+        tokio::spawn(Arc::clone(self).watch(id.clone(), Arc::clone(&terminal)));
         let _ = self.events.send(DaemonMessage::TerminalOpened {
             request,
             terminal: TerminalInfo {
@@ -241,18 +241,30 @@ impl Terminals {
     }
 }
 
-/// Records a terminal's descendants regularly, until it is closed (decision 0034).
-async fn observe(terminal: Arc<Mutex<Option<Terminal>>>) {
-    loop {
-        tokio::time::sleep(OBSERVE_EVERY).await;
-        let watched = Arc::clone(&terminal);
-        let running = tokio::task::spawn_blocking(move || {
-            lock(&watched).as_mut().map(Terminal::observe).is_some()
-        })
-        .await
-        .unwrap_or(false);
-        if !running {
-            return;
+impl Terminals {
+    /// Records a terminal's descendants regularly (decision 0034), and closes it once its shell has
+    /// exited. Its output ending says so on macOS and Linux, but on Windows the output stays open
+    /// until the terminal is closed, so this is what notices there.
+    async fn watch(self: Arc<Self>, id: String, terminal: Arc<Mutex<Option<Terminal>>>) {
+        loop {
+            tokio::time::sleep(OBSERVE_EVERY).await;
+            let watched = Arc::clone(&terminal);
+            let state = tokio::task::spawn_blocking(move || {
+                lock(&watched).as_mut().map(|running| {
+                    running.observe();
+                    running.has_exited()
+                })
+            })
+            .await
+            .unwrap_or(None);
+            match state {
+                Some(false) => {}
+                Some(true) => {
+                    self.close(&id).await;
+                    return;
+                }
+                None => return,
+            }
         }
     }
 }

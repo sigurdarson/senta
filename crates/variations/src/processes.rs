@@ -117,7 +117,7 @@ pub(crate) const MARKER: &str = "SENTA_PROCESS_TREE";
 
 /// Processes whose environment carries `id` as the tree marker. Only the marker is compared; no
 /// other value from any process's environment is kept or shown.
-fn marked_processes(id: &str) -> Vec<u32> {
+pub(crate) fn marked_processes(id: &str) -> Vec<u32> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
     let Ok(mut system) = System::new() else {
         return vec![];
