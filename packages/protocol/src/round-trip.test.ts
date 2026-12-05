@@ -71,6 +71,9 @@ const idleDataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-idle-"));
 const previewDataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-preview-"));
 const signalDataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-signal-"));
 const restartDataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-restart-"));
+// Built before any test runs, so compiling never counts against a test's time limit, and the
+// daemon is started itself rather than through cargo, so signals reach it.
+const daemonProgram = built("daemon", "daemon");
 // The fake agent (decision 0042).
 const fakeAgent = built("agents", "fake-agent");
 const started: ChildProcessByStdio<null, Readable, null>[] = [];
@@ -84,25 +87,11 @@ function startDaemonWith(
   folder: string,
   ...extra: string[]
 ) {
-  const child = spawn(
-    "cargo",
-    [
-      "run",
-      "--quiet",
-      "--locked",
-      "--package",
-      "daemon",
-      "--",
-      "--data-dir",
-      folder,
-      ...extra,
-    ],
-    {
-      stdio: ["ignore", "pipe", "inherit"],
-      // A secret the daemon must never show or store (decision 0045).
-      env: { ...process.env, SENTA_ROUND_TRIP_API_KEY: SECRET, ...environment },
-    },
-  );
+  const child = spawn(daemonProgram, ["--data-dir", folder, ...extra], {
+    stdio: ["ignore", "pipe", "inherit"],
+    // A secret the daemon must never show or store (decision 0045).
+    env: { ...process.env, SENTA_ROUND_TRIP_API_KEY: SECRET, ...environment },
+  });
   started.push(child);
   const exited = new Promise<number | null>((resolve) => {
     child.once("exit", (code) => {
@@ -770,11 +759,9 @@ await test(
   "a daemon the system asks to stop stops its previews first, and nothing outlives it",
   { timeout: 60_000 },
   async () => {
-    // The daemon itself, not cargo, so the request reaches it.
-    const program = built("daemon", "daemon");
     const run = () => {
       const child = spawn(
-        program,
+        daemonProgram,
         ["--data-dir", signalDataDir, "--agent", `fake=${fakeAgent}`],
         { stdio: ["ignore", "pipe", "inherit"] },
       );
