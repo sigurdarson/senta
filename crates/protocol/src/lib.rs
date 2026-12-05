@@ -70,6 +70,14 @@ pub enum ClientMessage {
     StartPreview { request: u32, session: String },
     /// Stops a session's preview.
     StopPreview { request: u32, session: String },
+    /// Asks what changed in a session's copy from one of its snapshots to another, file by file.
+    /// Answered by `changes`, to this client only.
+    Changes {
+        request: u32,
+        session: String,
+        from: String,
+        to: String,
+    },
     /// Asks for a session's transcript so far, redacted. Answered by `history`.
     History { request: u32, session: String },
     /// Starts a new session from one of a session's snapshots: a new copy holding that snapshot's
@@ -135,6 +143,14 @@ pub enum DaemonMessage {
     SessionEnded { session: String, reason: String },
     /// A session's agent started or stopped. Sent to every client.
     SessionChanged { session: Session },
+    /// What changed between two of a session's snapshots, redacted (decision 0051).
+    Changes {
+        request: u32,
+        session: String,
+        from: String,
+        to: String,
+        files: Vec<FileChange>,
+    },
     /// A session's copy was snapshotted. Sent to every client.
     Snapshot { session: String, snapshot: Snapshot },
     /// A session's copy was put back as it was at `snapshot`. Sent to every client.
@@ -189,6 +205,33 @@ pub enum Preview {
     Failed {
         reason: String,
     },
+}
+
+/// One file's change between two snapshots.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FileChange {
+    pub path: String,
+    /// Where it was before, if it was renamed.
+    pub old_path: Option<String>,
+    pub kind: ChangeKind,
+    pub additions: u32,
+    pub deletions: u32,
+    /// Whether its content is not text, in which case it has no patch.
+    pub binary: bool,
+    /// The change as a unified diff, possibly cut short.
+    pub patch: String,
+    /// Whether the patch was cut short because the change is very large.
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ChangeKind {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
 }
 
 /// What happened in a session, as the person sees it.
@@ -280,6 +323,8 @@ pub fn typescript() -> String {
         Session::decl(&cfg),
         Snapshot::decl(&cfg),
         Preview::decl(&cfg),
+        FileChange::decl(&cfg),
+        ChangeKind::decl(&cfg),
         TranscriptEntry::decl(&cfg),
         ToolStatus::decl(&cfg),
         TurnOutcome::decl(&cfg),

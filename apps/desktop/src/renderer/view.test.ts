@@ -123,3 +123,38 @@ await test("a transcript is assembled from live entries and the history, in any 
   assert.equal(gone.transcripts["a"], undefined);
   assert.equal(gone.outcomes["a"], undefined);
 });
+
+await test("the latest changes asked for are kept per session, and go with it", () => {
+  const view = after(
+    { type: "state", agents: [], sessions: [session("a")] },
+    {
+      type: "changes",
+      request: 1,
+      session: "a",
+      from: "a-0",
+      to: "a-1",
+      files: [
+        {
+          path: "x.txt",
+          oldPath: null,
+          kind: "added",
+          additions: 1,
+          deletions: 0,
+          binary: false,
+          patch: "+x",
+          truncated: false,
+        },
+      ],
+    },
+  );
+  assert.deepEqual(
+    view.changes["a"]?.files.map((file) => file.path),
+    ["x.txt"],
+  );
+  const gone = apply(view, {
+    type: "sessionEnded",
+    session: "a",
+    reason: "discarded",
+  });
+  assert.equal(gone.changes["a"], undefined);
+});

@@ -43,6 +43,7 @@ export function App({ client, api }: { client: Client; api: Bridge }) {
                 session={current}
                 transcript={view.transcripts[current.id]}
                 outcome={view.outcomes[current.id]}
+                changes={view.changes[current.id]}
               />
             )}
           </div>
