@@ -216,6 +216,13 @@ function inbox(socket: WebSocket) {
       if (isType(message, type) && where(message)) {
         return { message, seen };
       }
+      // A refusal nobody is waiting for fails the test now, with the daemon's reason, rather than
+      // leaving it waiting for a reply that will never come.
+      if (type !== "failed" && isType(message, "failed")) {
+        throw new Error(
+          `the daemon refused request ${String(message.request)}: ${message.reason}`,
+        );
+      }
     }
   };
 }
