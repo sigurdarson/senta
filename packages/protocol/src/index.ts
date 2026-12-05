@@ -5,6 +5,7 @@ export type {
   ClientMessage,
   DaemonReady,
   DaemonMessage,
+  Preview,
   RejectReason,
   Session,
   Snapshot,

@@ -1,4 +1,4 @@
-// One session: its transcript, a prompt, and its snapshots to restore or fork from.
+// One session: its transcript, a prompt, its preview, and its snapshots to restore or fork from.
 
 import { useEffect, useState, type SubmitEvent } from "react";
 import type { Session, TranscriptEntry, TurnOutcome } from "@senta/protocol";
@@ -30,6 +30,7 @@ export function SessionDetail({
       <Transcript blocks={blocks(transcript ?? [])} />
       <Ending outcome={session.busy ? undefined : outcome} />
       <Prompt client={client} session={session} />
+      <PreviewControl client={client} session={session} />
       <Snapshots client={client} session={session} />
     </section>
   );
@@ -135,6 +136,40 @@ function Prompt({ client, session }: { client: Client; session: Session }) {
         )}
       </span>
     </form>
+  );
+}
+
+function PreviewControl({
+  client,
+  session,
+}: {
+  client: Client;
+  session: Session;
+}) {
+  const preview = session.preview;
+  const running = preview.type === "running" || preview.type === "starting";
+  return (
+    <section aria-label="Preview">
+      <h2>Preview</h2>
+      <p className={preview.type === "failed" ? "failed" : "detail"}>
+        {preview.type === "stopped" && "Not running."}
+        {preview.type === "starting" &&
+          "Starting… A first start installs dependencies, which can take a while."}
+        {preview.type === "running" && `Running at ${preview.url}`}
+        {preview.type === "failed" && `Could not run: ${preview.reason}`}
+      </p>
+      <button
+        onClick={() => {
+          client.send((request) => ({
+            type: running ? "stopPreview" : "startPreview",
+            request,
+            session: session.id,
+          }));
+        }}
+      >
+        {running ? "Stop preview" : "Start preview"}
+      </button>
+    </section>
   );
 }
 

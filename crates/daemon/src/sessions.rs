@@ -10,6 +10,9 @@
 //! the daemon restarts. If its agent is not running, the next prompt starts it again and resumes the
 //! agent's own session where the agent can.
 //!
+//! A session's project can also run in its copy, as a preview, to be seen as the agent changes it
+//! (decision 0049).
+//!
 //! The store, copies and process trees are used from blocking tasks, since git and process control
 //! block, and the daemon runs on a single thread.
 
@@ -26,9 +29,13 @@ use agents::acp::{
     ResumeSessionRequest, SessionId, SessionUpdate, StopReason, TextContent, ToolCallStatus,
 };
 use agents::{Incoming, Link, ProtocolVersion, permission};
-use protocol::{DaemonMessage, Session, Snapshot, ToolStatus, TranscriptEntry, TurnOutcome};
+use protocol::{
+    DaemonMessage, Preview, Session, Snapshot, ToolStatus, TranscriptEntry, TurnOutcome,
+};
 use tokio::sync::{broadcast, mpsc, watch};
-use variations::{Copies, Processes, Running, SessionRecord, Snapshots, Store, command_spec};
+use variations::{
+    Copies, Limits, Processes, Running, SessionRecord, Snapshots, Store, command_spec,
+};
 
 use crate::Hold;
 use crate::transcript::{self, Transcript};
@@ -76,6 +83,11 @@ struct Live {
     info: Session,
     copy: PathBuf,
     transcript: Shared<Transcript>,
+    /// The project running in the copy, while the preview runs.
+    preview: Option<Tree>,
+    /// Whether a preview is being prepared, even if it was stopped meanwhile. Installing cannot be
+    /// interrupted, so a new preview waits until it is done rather than install alongside it.
+    preparing: bool,
     /// Present while the agent runs.
     agent: Option<Agent>,
     /// The agent's own id for the session, kept so it can be resumed after the agent restarts.
@@ -94,6 +106,9 @@ type Answering = std::pin::Pin<Box<dyn std::future::Future<Output = agents::link
 
 pub struct Sessions {
     store: Arc<Mutex<Store>>,
+    /// Where the store is, so long work such as installing a preview's dependencies can use a
+    /// connection of its own rather than hold the shared one.
+    state_path: PathBuf,
     copies_dir: PathBuf,
     snapshots: Arc<Snapshots>,
     transcripts_dir: PathBuf,
@@ -127,6 +142,7 @@ fn secrets_for(project: &Path, copy: &Path) -> Vec<String> {
 impl Sessions {
     pub fn new(
         store: Store,
+        state_path: PathBuf,
         copies_dir: PathBuf,
         snapshots: Snapshots,
         transcripts_dir: PathBuf,
@@ -135,6 +151,7 @@ impl Sessions {
     ) -> Arc<Self> {
         Arc::new(Self {
             store: Arc::new(Mutex::new(store)),
+            state_path,
             copies_dir,
             snapshots: Arc::new(snapshots),
             transcripts_dir,
@@ -179,6 +196,7 @@ impl Sessions {
                 busy: false,
                 active: false,
                 forked_from: record.forked_from,
+                preview: Preview::Stopped,
                 snapshots: taken.into_iter().map(snapshot).collect(),
             };
             live.insert(
@@ -187,6 +205,8 @@ impl Sessions {
                     info,
                     copy,
                     transcript: Arc::new(Mutex::new(transcript)),
+                    preview: None,
+                    preparing: false,
                     agent: None,
                     agent_session: record.agent_session,
                     turns: record.turns,
@@ -373,6 +393,7 @@ impl Sessions {
             busy: false,
             active: true,
             forked_from: forked_from.clone(),
+            preview: Preview::Stopped,
             snapshots: taken.into_iter().map(snapshot).collect(),
         };
         lock(&self.live).insert(
@@ -381,6 +402,8 @@ impl Sessions {
                 info: info.clone(),
                 copy: copy.path,
                 transcript,
+                preview: None,
+                preparing: false,
                 agent: Some(agent_process),
                 agent_session: Some(agent_session),
                 turns: 0,
@@ -738,6 +761,9 @@ impl Sessions {
         if let Some(agent) = live.agent {
             self.stop_tree(&agent.tree).await;
         }
+        if let Some(preview) = live.preview {
+            self.stop_tree(&preview).await;
+        }
         let removed = self.remove_copy(session).await;
         let _ = self.events.send(DaemonMessage::SessionEnded {
             session: session.to_owned(),
@@ -750,12 +776,159 @@ impl Sessions {
     /// back when the daemon next starts (decision 0046).
     pub async fn shutdown(&self) {
         self.closing.store(true, Ordering::SeqCst);
-        let agents: Vec<Agent> = lock(&self.live)
+        let trees: Vec<Tree> = lock(&self.live)
             .values_mut()
-            .filter_map(|live| live.agent.take())
+            .flat_map(|live| {
+                let agent = live.agent.take().map(|agent| agent.tree);
+                [agent, live.preview.take()]
+            })
+            .flatten()
             .collect();
-        for agent in agents {
-            self.stop_tree(&agent.tree).await;
+        for tree in trees {
+            self.stop_tree(&tree).await;
+        }
+    }
+
+    /// Runs the project in a session's copy. Preparing it, which may install dependencies, runs on
+    /// its own; every client is told how it goes.
+    pub fn start_preview(self: &Arc<Self>, session: &str) -> Result<(), String> {
+        if self.closing.load(Ordering::SeqCst) {
+            return Err("the daemon is stopping".to_owned());
+        }
+        let (copy, project) = {
+            let mut live = lock(&self.live);
+            let found = live
+                .get_mut(session)
+                .ok_or_else(|| format!("no session {session}"))?;
+            if matches!(
+                found.info.preview,
+                Preview::Starting | Preview::Running { .. }
+            ) {
+                return Err("the preview is already running".to_owned());
+            }
+            if found.preparing {
+                return Err(
+                    "the last preview is still being prepared; try again shortly".to_owned(),
+                );
+            }
+            found.preparing = true;
+            found.info.preview = Preview::Starting;
+            (found.copy.clone(), found.info.project.clone())
+        };
+        self.changed(session);
+        let this = Arc::clone(self);
+        let session = session.to_owned();
+        tokio::spawn(async move {
+            let state = this.state_path.clone();
+            let id = session.clone();
+            let served = blocking(move || {
+                let store = Store::open(&state).map_err(|e| e.to_string())?;
+                variations::serve(&store, &id, Path::new(&project), &copy, Limits::default())
+                    .map_err(|e| e.to_string())
+            })
+            .await;
+            this.preview_started(&session, served).await;
+        });
+        Ok(())
+    }
+
+    /// Records how starting a preview went. A preview stopped while it started is stopped now.
+    async fn preview_started(
+        self: &Arc<Self>,
+        session: &str,
+        served: Result<variations::Served, String>,
+    ) {
+        let unwanted = {
+            let mut live = lock(&self.live);
+            if let Some(found) = live.get_mut(session) {
+                found.preparing = false;
+            }
+            match (live.get_mut(session), served) {
+                (Some(found), Ok(served))
+                    if found.info.preview == Preview::Starting
+                        && !self.closing.load(Ordering::SeqCst) =>
+                {
+                    let tree: Tree = Arc::new(Mutex::new(Some(served.running)));
+                    found.info.preview = Preview::Running { url: served.url };
+                    found.preview = Some(Arc::clone(&tree));
+                    tokio::spawn(Arc::clone(self).watch_preview(session.to_owned(), tree));
+                    None
+                }
+                (Some(found), Err(reason)) if found.info.preview == Preview::Starting => {
+                    found.info.preview = Preview::Failed { reason };
+                    None
+                }
+                (_, Ok(served)) => Some(served.running),
+                (None, Err(_)) => return,
+                (Some(_), Err(_)) => None,
+            }
+        };
+        if let Some(running) = unwanted {
+            self.stop_tree(&Arc::new(Mutex::new(Some(running)))).await;
+        }
+        self.changed(session);
+    }
+
+    /// Stops a session's preview.
+    pub async fn stop_preview(&self, session: &str) -> Result<(), String> {
+        let tree = {
+            let mut live = lock(&self.live);
+            let found = live
+                .get_mut(session)
+                .ok_or_else(|| format!("no session {session}"))?;
+            found.info.preview = Preview::Stopped;
+            found.preview.take()
+        };
+        // Announced once it has stopped, so a client told it stopped finds nothing answering.
+        if let Some(tree) = tree {
+            self.stop_tree(&tree).await;
+        }
+        self.changed(session);
+        Ok(())
+    }
+
+    /// Records a preview's descendants regularly (decision 0034), and notices when it stops on its
+    /// own, such as when the project's server crashes.
+    async fn watch_preview(self: Arc<Self>, session: String, tree: Tree) {
+        loop {
+            tokio::time::sleep(OBSERVE_EVERY).await;
+            let watched = Arc::clone(&tree);
+            let exited = tokio::task::spawn_blocking(move || {
+                lock(&watched).as_mut().map(|running| {
+                    running.observe();
+                    running.has_exited()
+                })
+            })
+            .await
+            .unwrap_or(None);
+            match exited {
+                // Stopped by the daemon: nothing more to watch.
+                None => return,
+                Some(false) => {}
+                Some(true) => {
+                    let ours = {
+                        let mut live = lock(&self.live);
+                        live.get_mut(&session).is_some_and(|found| {
+                            let ours = found
+                                .preview
+                                .as_ref()
+                                .is_some_and(|current| Arc::ptr_eq(current, &tree));
+                            if ours {
+                                found.preview = None;
+                                found.info.preview = Preview::Failed {
+                                    reason: "the project stopped on its own".to_owned(),
+                                };
+                            }
+                            ours
+                        })
+                    };
+                    self.stop_tree(&tree).await;
+                    if ours {
+                        self.changed(&session);
+                    }
+                    return;
+                }
+            }
         }
     }
 

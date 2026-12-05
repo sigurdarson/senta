@@ -6,7 +6,7 @@ export type Token = string;
 
 export type DaemonReady = { port: number, token: Token, };
 
-export type ClientMessage = { "type": "hello", token: Token, protocolVersion: number, } | { "type": "stop" } | { "type": "startSession", request: number, project: string, base: string, agent: string, } | { "type": "prompt", request: number, session: string, text: string, } | { "type": "cancel", request: number, session: string, } | { "type": "discard", request: number, session: string, } | { "type": "history", request: number, session: string, } | { "type": "fork", request: number, session: string, snapshot: string, } | { "type": "restore", request: number, session: string, snapshot: string, };
+export type ClientMessage = { "type": "hello", token: Token, protocolVersion: number, } | { "type": "stop" } | { "type": "startSession", request: number, project: string, base: string, agent: string, } | { "type": "prompt", request: number, session: string, text: string, } | { "type": "cancel", request: number, session: string, } | { "type": "discard", request: number, session: string, } | { "type": "startPreview", request: number, session: string, } | { "type": "stopPreview", request: number, session: string, } | { "type": "history", request: number, session: string, } | { "type": "fork", request: number, session: string, snapshot: string, } | { "type": "restore", request: number, session: string, snapshot: string, };
 
 export type DaemonMessage = { "type": "welcome", protocolVersion: number, daemonVersion: string, } | { "type": "rejected", reason: RejectReason, } | { "type": "state", agents: Array<string>, sessions: Array<Session>, } | { "type": "failed", request: number, reason: string, } | { "type": "sessionStarted", request: number, session: Session, } | { "type": "transcript", session: string, index: number, entry: TranscriptEntry, } | { "type": "history", request: number, session: string, entries: Array<TranscriptEntry>, } | { "type": "turnEnded", session: string, outcome: TurnOutcome, } | { "type": "sessionEnded", session: string, reason: string, } | { "type": "sessionChanged", session: Session, } | { "type": "snapshot", session: string, snapshot: Snapshot, } | { "type": "restored", session: string, snapshot: string, };
 
@@ -27,11 +27,17 @@ active: boolean,
  */
 forkedFrom: string | null, 
 /**
+ * Whether the project runs in its copy, to be seen (decision 0049).
+ */
+preview: Preview, 
+/**
  * Its snapshots, oldest first. The first is the copy as the session started.
  */
 snapshots: Array<Snapshot>, };
 
 export type Snapshot = { id: string, label: string, };
+
+export type Preview = { "type": "stopped" } | { "type": "starting" } | { "type": "running", url: string, } | { "type": "failed", reason: string, };
 
 export type TranscriptEntry = { "type": "prompt", text: string, } | { "type": "agentText", text: string, } | { "type": "agentThought", text: string, } | { "type": "toolCall", id: string, title: string, status: ToolStatus, } | { "type": "toolCallUpdate", id: string, title: string | null, status: ToolStatus | null, } | { "type": "permission", toolCall: string, title: string | null, allowed: boolean, };
 
