@@ -183,8 +183,15 @@ mod tests {
     use crate::store::Store;
     use crate::testing::TempDir;
 
-    /// Reads a terminal's output until it ends, as its owner must, passing on what it reads.
-    fn drain(mut output: Box<dyn Read + Send>) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    type Input = std::sync::Arc<std::sync::Mutex<Box<dyn Write + Send>>>;
+
+    /// What a terminal asks when it wants to know where the cursor is. Windows asks it as a terminal
+    /// starts, and shows nothing until it is answered.
+    const CURSOR_QUERY: &[u8] = b"\x1b[6n";
+
+    /// Reads a terminal's output until it ends, as its owner must, passing on what it reads. Answers
+    /// the cursor query as a terminal would, which the window's terminal does in the app.
+    fn drain(mut output: Box<dyn Read + Send>, input: Input) -> std::sync::mpsc::Receiver<Vec<u8>> {
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut buffer = [0_u8; 4096];
@@ -192,11 +199,23 @@ mod tests {
                 if read == 0 {
                     break;
                 }
+                let chunk = &buffer[..read];
+                if chunk.windows(CURSOR_QUERY.len()).any(|w| w == CURSOR_QUERY) {
+                    let mut input = input.lock().unwrap();
+                    let _ = input.write_all(b"\x1b[1;1R").and_then(|()| input.flush());
+                }
                 // Keeps reading after the test stops listening, so the terminal can close.
-                let _ = sender.send(buffer[..read].to_vec());
+                let _ = sender.send(chunk.to_vec());
             }
         });
         receiver
+    }
+
+    fn type_line(input: &Input, line: &str) {
+        let mut input = input.lock().unwrap();
+        // A carriage return is what the Enter key sends, in every shell.
+        input.write_all(format!("{line}\r").as_bytes()).unwrap();
+        input.flush().unwrap();
     }
 
     /// What the terminal printed until `wanted` appeared, or after a while without it.
@@ -223,8 +242,9 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("marker-file.txt"), "x").unwrap();
 
-        let (mut terminal, mut io) = processes.open_terminal(&folder, 80, 24).unwrap();
-        let output = drain(io.output);
+        let (mut terminal, io) = processes.open_terminal(&folder, 80, 24).unwrap();
+        let input: Input = std::sync::Arc::new(std::sync::Mutex::new(io.input));
+        let output = drain(io.output, std::sync::Arc::clone(&input));
         assert_eq!(
             store.processes().unwrap().len(),
             1,
@@ -235,11 +255,14 @@ mod tests {
         // written for Unix shells and for cmd, and the one a shell does not know does no harm. The
         // terminal echoes what is typed, so the test waits for the marker's value, which only the
         // shell's output contains.
-        writeln!(io.input, "ls").unwrap();
-        writeln!(io.input, "dir").unwrap();
-        writeln!(io.input, "echo ${MARKER}").unwrap();
-        writeln!(io.input, "echo %{MARKER}%").unwrap();
-        io.input.flush().unwrap();
+        for line in [
+            "ls",
+            "dir",
+            &format!("echo ${MARKER}"),
+            &format!("echo %{MARKER}%"),
+        ] {
+            type_line(&input, line);
+        }
         let shown = until(&output, terminal.id());
         assert!(
             shown.contains("marker-file.txt"),
@@ -262,17 +285,16 @@ mod tests {
         let dir = TempDir::new("terminal-children");
         let store = Store::open(&dir.path().join("state.sqlite")).unwrap();
         let processes = Processes::new(&store);
-        let (mut terminal, mut io) = processes.open_terminal(dir.path(), 80, 24).unwrap();
-        let _output = drain(io.output);
+        let (mut terminal, io) = processes.open_terminal(dir.path(), 80, 24).unwrap();
+        let input: Input = std::sync::Arc::new(std::sync::Mutex::new(io.input));
+        let _output = drain(io.output, std::sync::Arc::clone(&input));
         // A long-running program in the foreground, as a person would start a development server,
         // that ignores the hangup a closing terminal sends, as some servers do. Node is on every
         // machine that builds this project, and the quoting suits every shell.
-        writeln!(
-            io.input,
-            "node -e \"process.on('SIGHUP', () => {{}}); setTimeout(() => {{}}, 60000)\""
-        )
-        .unwrap();
-        io.input.flush().unwrap();
+        type_line(
+            &input,
+            "node -e \"process.on('SIGHUP', () => {}); setTimeout(() => {}, 60000)\"",
+        );
         let deadline = Instant::now() + Duration::from_secs(20);
         while terminal.seen.is_empty() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));
@@ -286,6 +308,6 @@ mod tests {
             children.iter().all(|pid| !platform::is_alive(*pid)),
             "what the shell started is stopped too"
         );
-        drop(io.input);
+        drop(input);
     }
 }

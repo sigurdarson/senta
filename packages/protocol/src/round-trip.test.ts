@@ -778,9 +778,19 @@ await test(
     });
     let printed = "";
     while (!printed.includes(terminal.id)) {
-      printed += (
+      const data = (
         await until("terminalOutput", (m) => m.terminal === terminal.id)
       ).message.data;
+      // Windows asks where the cursor is as a terminal starts, and waits for the answer, which the
+      // window's terminal gives in the app.
+      if (data.includes("\u001b[6n")) {
+        send(socket, {
+          type: "terminalInput",
+          terminal: terminal.id,
+          data: "\u001b[1;1R",
+        });
+      }
+      printed += data;
     }
     send(socket, {
       type: "attachTerminal",
