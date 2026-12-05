@@ -10,20 +10,24 @@ import {
 import type { Bridge, ConnectionStatus } from "../bridge.ts";
 import { apply, initial, type View } from "./view.ts";
 
-const MESSAGE_TYPES: ReadonlySet<string> = new Set<DaemonMessage["type"]>([
-  "welcome",
-  "rejected",
-  "state",
-  "failed",
-  "sessionStarted",
-  "transcript",
-  "history",
-  "turnEnded",
-  "sessionEnded",
-  "sessionChanged",
-  "snapshot",
-  "restored",
-]);
+// Every message type the daemon sends. A record keyed by the type, so the compiler refuses to build
+// until a new message type is added here too.
+const KNOWN: Record<DaemonMessage["type"], true> = {
+  welcome: true,
+  rejected: true,
+  state: true,
+  failed: true,
+  sessionStarted: true,
+  transcript: true,
+  history: true,
+  turnEnded: true,
+  sessionEnded: true,
+  sessionChanged: true,
+  changes: true,
+  snapshot: true,
+  restored: true,
+};
+const MESSAGE_TYPES: ReadonlySet<string> = new Set(Object.keys(KNOWN));
 
 function isMessage(value: unknown): value is DaemonMessage {
   return (

@@ -2,6 +2,8 @@
 
 export { PROTOCOL_VERSION } from "./generated.ts";
 export type {
+  ChangeKind,
+  FileChange,
   ClientMessage,
   DaemonReady,
   DaemonMessage,

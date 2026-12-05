@@ -39,6 +39,34 @@ pub struct Snapshot {
     pub label: String,
 }
 
+/// How a file changed between two snapshots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeKind {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+}
+
+/// One file's change between two snapshots.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileChange {
+    pub path: String,
+    /// Where it was before, if it was renamed.
+    pub old_path: Option<String>,
+    pub kind: ChangeKind,
+    pub additions: u32,
+    pub deletions: u32,
+    /// Whether its content is not text, in which case it has no patch.
+    pub binary: bool,
+    /// The change as a unified diff, cut short after `MAX_PATCH_LINES` lines.
+    pub patch: String,
+    pub truncated: bool,
+}
+
+/// How many lines of one file's patch are kept, so a huge generated file cannot flood a client.
+pub const MAX_PATCH_LINES: usize = 2000;
+
 /// The snapshot repositories of every copy, kept in one folder the daemon owns.
 pub struct Snapshots {
     dir: PathBuf,
@@ -167,6 +195,77 @@ impl Snapshots {
             .collect())
     }
 
+    /// What changed from snapshot `from` to snapshot `to`, file by file, in path order. Both must be
+    /// this copy's snapshots.
+    ///
+    /// # Errors
+    /// If either is not one of this copy's snapshots, or the history cannot be read.
+    pub fn changes(
+        &self,
+        copy_id: &str,
+        copy: &Path,
+        from: &str,
+        to: &str,
+    ) -> Result<Vec<FileChange>, String> {
+        let known = self.list(copy_id, copy)?;
+        for id in [from, to] {
+            if !known.iter().any(|snapshot| snapshot.id == id) {
+                return Err(format!("no snapshot {id} in this session"));
+            }
+        }
+        // The same options for both runs, so they list the same files in the same order.
+        let common = [
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "-M",
+            from,
+            to,
+        ];
+        let mut stat_args = vec!["diff", "--numstat", "-z"];
+        stat_args.extend(common);
+        let stats = self.git(copy_id, copy, &stat_args)?;
+        let mut patch_args = vec!["diff", "--patch"];
+        patch_args.extend(common);
+        let patches = self.git(copy_id, copy, &patch_args)?;
+        let entries = numstat(&stats);
+        let patches = split_patches(&patches);
+        if patches.len() != entries.len() {
+            return Err("the two descriptions of the change did not match".to_owned());
+        }
+        Ok(entries
+            .into_iter()
+            .zip(patches)
+            .map(|(entry, patch)| {
+                let kind = if entry.old_path.is_some() {
+                    ChangeKind::Renamed
+                } else if patch.contains("\nnew file mode ") {
+                    ChangeKind::Added
+                } else if patch.contains("\ndeleted file mode ") {
+                    ChangeKind::Deleted
+                } else {
+                    ChangeKind::Modified
+                };
+                let lines: Vec<&str> = patch.lines().collect();
+                let truncated = lines.len() > MAX_PATCH_LINES;
+                FileChange {
+                    path: entry.path,
+                    old_path: entry.old_path,
+                    kind,
+                    additions: entry.additions,
+                    deletions: entry.deletions,
+                    binary: entry.binary,
+                    patch: if entry.binary {
+                        String::new()
+                    } else {
+                        lines[..lines.len().min(MAX_PATCH_LINES)].join("\n")
+                    },
+                    truncated: truncated && !entry.binary,
+                }
+            })
+            .collect())
+    }
+
     /// Puts the copy back as it was at snapshot `target`. The present is snapshotted first, labelled
     /// `before`, so the restore can be undone; the restored state is then recorded, labelled `after`.
     /// Returns the snapshots made.
@@ -279,6 +378,61 @@ impl Snapshots {
         }
         Ok(removed)
     }
+}
+
+/// One file in `git diff --numstat -z` output.
+struct Stat {
+    path: String,
+    old_path: Option<String>,
+    additions: u32,
+    deletions: u32,
+    binary: bool,
+}
+
+/// Reads `git diff --numstat -z`: counts, a tab, then the path ended by a NUL; or, for a rename, an
+/// empty path followed by the old and new paths, each ended by a NUL. Binary files count as `-`.
+fn numstat(output: &str) -> Vec<Stat> {
+    let mut fields = output.split('\0');
+    let mut out = Vec::new();
+    while let Some(head) = fields.next() {
+        let mut parts = head.splitn(3, '\t');
+        let (Some(added), Some(deleted), Some(path)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let (path, old_path) = if path.is_empty() {
+            let old = fields.next().unwrap_or_default().to_owned();
+            let new = fields.next().unwrap_or_default().to_owned();
+            (new, Some(old))
+        } else {
+            (path.to_owned(), None)
+        };
+        out.push(Stat {
+            path,
+            old_path,
+            additions: added.parse().unwrap_or(0),
+            deletions: deleted.parse().unwrap_or(0),
+            binary: added == "-" && deleted == "-",
+        });
+    }
+    out
+}
+
+/// Splits a whole patch into one part per file, each starting at its `diff --git` line.
+fn split_patches(output: &str) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for line in output.lines() {
+        if line.starts_with("diff --git ") {
+            parts.push(String::new());
+        }
+        if let Some(part) = parts.last_mut() {
+            if !part.is_empty() {
+                part.push('\n');
+            }
+            part.push_str(line);
+        }
+    }
+    parts
 }
 
 #[cfg(test)]
@@ -433,6 +587,100 @@ mod tests {
         assert_eq!(bytes("unix.txt"), b"one\ntwo\n");
         assert_eq!(bytes("windows.txt"), b"one\r\ntwo\r\n");
         assert_eq!(bytes("README.md"), readme);
+    }
+
+    #[test]
+    fn changes_between_snapshots_are_listed_file_by_file() {
+        let s = setup("snapshot-changes");
+        let start = s.snapshots.start(&s.id, &s.copy, "start").unwrap();
+        // Added to what was checked out, whatever its line endings.
+        let mut readme = std::fs::read(s.copy.join("README.md")).unwrap();
+        readme.extend_from_slice(b"more\n");
+        std::fs::write(s.copy.join("README.md"), readme).unwrap();
+        std::fs::write(s.copy.join("new file.txt"), "one\ntwo\n").unwrap();
+        std::fs::remove_file(s.copy.join("keep.txt")).unwrap();
+        std::fs::write(s.copy.join("image.bin"), [0_u8, 159, 146, 150, 0, 1]).unwrap();
+        let turn = s
+            .snapshots
+            .snapshot(&s.id, &s.copy, "turn 1")
+            .unwrap()
+            .unwrap();
+        std::fs::rename(s.copy.join("new file.txt"), s.copy.join("renamed.txt")).unwrap();
+        let later = s
+            .snapshots
+            .snapshot(&s.id, &s.copy, "turn 2")
+            .unwrap()
+            .unwrap();
+
+        let changes = s
+            .snapshots
+            .changes(&s.id, &s.copy, &start.id, &turn.id)
+            .unwrap();
+        let summary: Vec<(&str, ChangeKind, u32, u32, bool)> = changes
+            .iter()
+            .map(|c| (c.path.as_str(), c.kind, c.additions, c.deletions, c.binary))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("README.md", ChangeKind::Modified, 1, 0, false),
+                ("image.bin", ChangeKind::Added, 0, 0, true),
+                ("keep.txt", ChangeKind::Deleted, 0, 1, false),
+                ("new file.txt", ChangeKind::Added, 2, 0, false),
+            ]
+        );
+        assert!(changes[0].patch.contains("+more"));
+        assert!(changes[1].patch.is_empty(), "a binary file has no patch");
+
+        let renamed = s
+            .snapshots
+            .changes(&s.id, &s.copy, &turn.id, &later.id)
+            .unwrap();
+        assert_eq!(renamed.len(), 1);
+        assert_eq!(renamed[0].kind, ChangeKind::Renamed);
+        assert_eq!(renamed[0].path, "renamed.txt");
+        assert_eq!(renamed[0].old_path.as_deref(), Some("new file.txt"));
+
+        assert_eq!(
+            s.snapshots
+                .changes(&s.id, &s.copy, &turn.id, &turn.id)
+                .unwrap(),
+            []
+        );
+        let project_head = git::run(&s.repo, &["rev-parse", "HEAD"]).unwrap();
+        assert!(
+            s.snapshots
+                .changes(&s.id, &s.copy, project_head.trim(), &turn.id)
+                .is_err(),
+            "only this copy's snapshots"
+        );
+    }
+
+    #[test]
+    fn a_huge_change_is_cut_short() {
+        let s = setup("snapshot-huge");
+        let start = s.snapshots.start(&s.id, &s.copy, "start").unwrap();
+        let big: String = (0..MAX_PATCH_LINES * 2).fold(String::new(), |mut text, i| {
+            use std::fmt::Write;
+            let _ = writeln!(text, "line {i}");
+            text
+        });
+        std::fs::write(s.copy.join("big.txt"), big).unwrap();
+        let turn = s
+            .snapshots
+            .snapshot(&s.id, &s.copy, "turn 1")
+            .unwrap()
+            .unwrap();
+        let changes = s
+            .snapshots
+            .changes(&s.id, &s.copy, &start.id, &turn.id)
+            .unwrap();
+        assert!(changes[0].truncated);
+        assert_eq!(changes[0].patch.lines().count(), MAX_PATCH_LINES);
+        assert_eq!(
+            changes[0].additions,
+            u32::try_from(MAX_PATCH_LINES * 2).unwrap()
+        );
     }
 
     #[test]

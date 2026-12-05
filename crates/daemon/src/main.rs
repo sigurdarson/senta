@@ -383,100 +383,119 @@ fn handle(
     message: ClientMessage,
     replies: &mpsc::UnboundedSender<DaemonMessage>,
 ) {
-    let fail = |request: u32, reason: String| {
-        let _ = replies.send(DaemonMessage::Failed { request, reason });
+    let sessions = Arc::clone(&shared.sessions);
+    let answer = |request: u32, result: Result<Option<DaemonMessage>, String>| {
+        let reply = match result {
+            Ok(reply) => reply,
+            Err(reason) => Some(DaemonMessage::Failed { request, reason }),
+        };
+        if let Some(reply) = reply {
+            let _ = replies.send(reply);
+        }
     };
     match message {
         ClientMessage::Hello { .. } => {}
         ClientMessage::Stop => shared.stop.notify_one(),
+        ClientMessage::Prompt {
+            request,
+            session,
+            text,
+        } => answer(request, sessions.prompt(&session, text).map(|()| None)),
+        ClientMessage::Cancel { request, session } => {
+            answer(request, sessions.cancel(&session).map(|()| None));
+        }
+        ClientMessage::StartPreview { request, session } => {
+            answer(request, sessions.start_preview(&session).map(|()| None));
+        }
+        ClientMessage::History { request, session } => answer(
+            request,
+            sessions.history(&session).map(|entries| {
+                Some(DaemonMessage::History {
+                    request,
+                    session,
+                    entries,
+                })
+            }),
+        ),
+        later => {
+            let replies = replies.clone();
+            tokio::spawn(async move {
+                if let Some((request, result)) = carry_out(&sessions, later).await {
+                    let reply = match result {
+                        Ok(reply) => reply,
+                        Err(reason) => Some(DaemonMessage::Failed { request, reason }),
+                    };
+                    if let Some(reply) = reply {
+                        let _ = replies.send(reply);
+                    }
+                }
+            });
+        }
+    }
+}
+
+/// Carries out a request that takes a while. Returns its number and what to answer, if anything.
+async fn carry_out(
+    sessions: &Arc<Sessions>,
+    message: ClientMessage,
+) -> Option<(u32, Result<Option<DaemonMessage>, String>)> {
+    let none = |result: Result<(), String>| result.map(|()| None);
+    Some(match message {
         ClientMessage::StartSession {
             request,
             project,
             base,
             agent,
-        } => {
-            let sessions = Arc::clone(&shared.sessions);
-            let replies = replies.clone();
-            tokio::spawn(async move {
-                if let Err(reason) = sessions.start(request, project, base, agent).await {
-                    let _ = replies.send(DaemonMessage::Failed { request, reason });
-                }
-            });
+        } => (
+            request,
+            none(sessions.start(request, project, base, agent).await),
+        ),
+        ClientMessage::StopPreview { request, session } => {
+            (request, none(sessions.stop_preview(&session).await))
         }
-        ClientMessage::Prompt {
+        ClientMessage::Changes {
             request,
             session,
-            text,
+            from,
+            to,
         } => {
-            if let Err(reason) = shared.sessions.prompt(&session, text) {
-                fail(request, reason);
-            }
-        }
-        ClientMessage::Cancel { request, session } => {
-            if let Err(reason) = shared.sessions.cancel(&session) {
-                fail(request, reason);
-            }
-        }
-        ClientMessage::StartPreview { request, session } => {
-            if let Err(reason) = shared.sessions.start_preview(&session) {
-                fail(request, reason);
-            }
-        }
-        ClientMessage::StopPreview { request, session } => {
-            let sessions = Arc::clone(&shared.sessions);
-            let replies = replies.clone();
-            tokio::spawn(async move {
-                if let Err(reason) = sessions.stop_preview(&session).await {
-                    let _ = replies.send(DaemonMessage::Failed { request, reason });
-                }
-            });
-        }
-        ClientMessage::History { request, session } => {
-            let _ = replies.send(match shared.sessions.history(&session) {
-                Ok(entries) => DaemonMessage::History {
-                    request,
-                    session,
-                    entries,
-                },
-                Err(reason) => DaemonMessage::Failed { request, reason },
-            });
+            let result = sessions.changes(&session, &from, &to).await;
+            (
+                request,
+                result.map(|files| {
+                    Some(DaemonMessage::Changes {
+                        request,
+                        session,
+                        from,
+                        to,
+                        files,
+                    })
+                }),
+            )
         }
         ClientMessage::Fork {
             request,
             session,
             snapshot,
-        } => {
-            let sessions = Arc::clone(&shared.sessions);
-            let replies = replies.clone();
-            tokio::spawn(async move {
-                if let Err(reason) = sessions.fork(request, &session, &snapshot).await {
-                    let _ = replies.send(DaemonMessage::Failed { request, reason });
-                }
-            });
-        }
+        } => (
+            request,
+            none(sessions.fork(request, &session, &snapshot).await),
+        ),
         ClientMessage::Restore {
             request,
             session,
             snapshot,
-        } => {
-            let sessions = Arc::clone(&shared.sessions);
-            let replies = replies.clone();
-            tokio::spawn(async move {
-                if let Err(reason) = sessions.restore(&session, &snapshot).await {
-                    let _ = replies.send(DaemonMessage::Failed { request, reason });
-                }
-            });
-        }
+        } => (request, none(sessions.restore(&session, &snapshot).await)),
         ClientMessage::Discard { request, session } => {
-            let sessions = Arc::clone(&shared.sessions);
-            let replies = replies.clone();
-            tokio::spawn(async move {
-                if let Err(reason) = sessions.discard(&session).await {
-                    let _ = replies.send(DaemonMessage::Failed { request, reason });
-                }
-            });
+            (request, none(sessions.discard(&session).await))
         }
-    }
+        ClientMessage::Hello { .. }
+        | ClientMessage::Stop
+        | ClientMessage::Prompt { .. }
+        | ClientMessage::Cancel { .. }
+        | ClientMessage::StartPreview { .. }
+        | ClientMessage::History { .. } => return None,
+    })
 }
 
 #[cfg(test)]

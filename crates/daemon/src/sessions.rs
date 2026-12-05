@@ -30,7 +30,8 @@ use agents::acp::{
 };
 use agents::{Incoming, Link, ProtocolVersion, permission};
 use protocol::{
-    DaemonMessage, Preview, Session, Snapshot, ToolStatus, TranscriptEntry, TurnOutcome,
+    ChangeKind, DaemonMessage, FileChange, Preview, Session, Snapshot, ToolStatus, TranscriptEntry,
+    TurnOutcome,
 };
 use tokio::sync::{broadcast, mpsc, watch};
 use variations::{
@@ -259,6 +260,45 @@ impl Sessions {
         if let Some(session) = info {
             let _ = self.events.send(DaemonMessage::SessionChanged { session });
         }
+    }
+
+    /// What changed in a session's copy from snapshot `from` to snapshot `to`, redacted like its
+    /// transcript (decision 0051).
+    pub async fn changes(
+        &self,
+        session: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<Vec<FileChange>, String> {
+        let (copy, transcript) = {
+            let live = lock(&self.live);
+            let found = live
+                .get(session)
+                .ok_or_else(|| format!("no session {session}"))?;
+            (found.copy.clone(), Arc::clone(&found.transcript))
+        };
+        let snapshots = Arc::clone(&self.snapshots);
+        let (id, from, to) = (session.to_owned(), from.to_owned(), to.to_owned());
+        let changes = blocking(move || snapshots.changes(&id, &copy, &from, &to)).await?;
+        let transcript = lock(&transcript);
+        Ok(changes
+            .into_iter()
+            .map(|change| FileChange {
+                path: transcript.redact(&change.path),
+                old_path: change.old_path.map(|path| transcript.redact(&path)),
+                kind: match change.kind {
+                    variations::ChangeKind::Added => ChangeKind::Added,
+                    variations::ChangeKind::Modified => ChangeKind::Modified,
+                    variations::ChangeKind::Deleted => ChangeKind::Deleted,
+                    variations::ChangeKind::Renamed => ChangeKind::Renamed,
+                },
+                additions: change.additions,
+                deletions: change.deletions,
+                binary: change.binary,
+                patch: transcript.redact(&change.patch),
+                truncated: change.truncated,
+            })
+            .collect())
     }
 
     /// A session's transcript so far.
