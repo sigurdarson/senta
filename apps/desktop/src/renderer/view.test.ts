@@ -86,3 +86,39 @@ await test("a refused connection says why", () => {
     reason: "the daemon refused the connection: invalidToken",
   });
 });
+
+await test("a transcript is assembled from live entries and the history, in any order", () => {
+  const view = after(
+    { type: "state", agents: [], sessions: [session("a")] },
+    {
+      type: "transcript",
+      session: "a",
+      index: 2,
+      entry: { type: "agentText", text: "live" },
+    },
+    {
+      type: "history",
+      request: 1,
+      session: "a",
+      entries: [
+        { type: "prompt", text: "go" },
+        { type: "agentText", text: "from history" },
+        { type: "agentText", text: "stale copy of live" },
+      ],
+    },
+    { type: "turnEnded", session: "a", outcome: { type: "cancelled" } },
+  );
+  assert.deepEqual(view.transcripts["a"], [
+    { type: "prompt", text: "go" },
+    { type: "agentText", text: "from history" },
+    { type: "agentText", text: "live" },
+  ]);
+  assert.deepEqual(view.outcomes["a"], { type: "cancelled" });
+  const gone = apply(view, {
+    type: "sessionEnded",
+    session: "a",
+    reason: "discarded",
+  });
+  assert.equal(gone.transcripts["a"], undefined);
+  assert.equal(gone.outcomes["a"], undefined);
+});
