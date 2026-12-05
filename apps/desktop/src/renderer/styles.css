@@ -1,0 +1,197 @@
+/* Plain and readable. The real design comes with Phase 4. */
+
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 16px 24px;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 2fr) 3fr;
+  gap: 24px;
+  align-items: start;
+}
+
+.pane {
+  margin-top: 24px;
+}
+
+header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+h1 {
+  font-size: 18px;
+  margin: 0;
+}
+
+h2 {
+  font-size: 14px;
+  margin: 24px 0 8px;
+}
+
+.status {
+  margin: 0;
+  opacity: 0.75;
+}
+
+.failed,
+.problems {
+  color: #c62828;
+}
+
+.new-session {
+  display: grid;
+  gap: 8px;
+}
+
+label {
+  display: grid;
+  gap: 4px;
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+}
+
+.row input {
+  flex: 1;
+}
+
+input,
+select,
+button {
+  font: inherit;
+  padding: 4px 8px;
+}
+
+button.danger {
+  color: #c62828;
+}
+
+.sessions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.session {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+}
+
+.session.chosen {
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+
+.pick {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+  background: none;
+  border: none;
+  color: inherit;
+  padding: 4px;
+  cursor: pointer;
+}
+
+.title,
+.detail {
+  display: block;
+}
+
+.transcript {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  max-height: 50vh;
+  overflow-y: auto;
+}
+
+.transcript li {
+  white-space: pre-wrap;
+}
+
+.transcript .prompt {
+  font-weight: 600;
+}
+
+.transcript .thought,
+.transcript .tool,
+.transcript .permission {
+  opacity: 0.7;
+  font-size: 13px;
+}
+
+.ending {
+  opacity: 0.8;
+}
+
+.prompt-form {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+textarea {
+  font: inherit;
+  padding: 6px 8px;
+  resize: vertical;
+}
+
+.snapshots {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.snapshots li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 0;
+}
+
+.detail,
+.empty {
+  opacity: 0.7;
+}
+
+.state {
+  display: inline-block;
+  min-width: 64px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.state.working {
+  color: #ef6c00;
+}
+
+.state.ready {
+  color: #2e7d32;
+}

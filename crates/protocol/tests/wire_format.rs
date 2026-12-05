@@ -1,6 +1,9 @@
 //! The JSON on the wire is the contract with every client. These tests pin it.
 
-use protocol::{ClientMessage, DaemonMessage, PROTOCOL_VERSION, RejectReason, Token};
+use protocol::{
+    ClientMessage, DaemonMessage, PROTOCOL_VERSION, RejectReason, Session, Snapshot, Token,
+    ToolStatus, TranscriptEntry, TurnOutcome,
+};
 use serde_json::{Value, json};
 
 fn round_trip<T>(message: &T, expected: &Value) -> Result<(), serde_json::Error>
@@ -22,6 +25,71 @@ fn hello() -> Result<(), serde_json::Error> {
             protocol_version: PROTOCOL_VERSION,
         },
         &json!({ "type": "hello", "token": "secret", "protocolVersion": 1 }),
+    )
+}
+
+#[test]
+fn stop() -> Result<(), serde_json::Error> {
+    round_trip(&ClientMessage::Stop, &json!({ "type": "stop" }))
+}
+
+#[test]
+fn start_session() -> Result<(), serde_json::Error> {
+    round_trip(
+        &ClientMessage::StartSession {
+            request: 7,
+            project: "/p".into(),
+            base: "main".into(),
+            agent: "claude".into(),
+        },
+        &json!({ "type": "startSession", "request": 7, "project": "/p", "base": "main", "agent": "claude" }),
+    )
+}
+
+#[test]
+fn session_events() -> Result<(), serde_json::Error> {
+    round_trip(
+        &DaemonMessage::SessionStarted {
+            request: 7,
+            session: Session {
+                id: "abc".into(),
+                agent: "claude".into(),
+                project: "/p".into(),
+                base: "main".into(),
+                busy: false,
+                active: true,
+                forked_from: None,
+                snapshots: vec![Snapshot {
+                    id: "c0".into(),
+                    label: "start".into(),
+                }],
+            },
+        },
+        &json!({ "type": "sessionStarted", "request": 7, "session": {
+            "id": "abc", "agent": "claude", "project": "/p", "base": "main", "busy": false, "active": true, "forkedFrom": null,
+            "snapshots": [{ "id": "c0", "label": "start" }] } }),
+    )?;
+    round_trip(
+        &DaemonMessage::Transcript {
+            session: "abc".into(),
+            index: 3,
+            entry: TranscriptEntry::ToolCall {
+                id: "t1".into(),
+                title: "Edit".into(),
+                status: ToolStatus::InProgress,
+            },
+        },
+        &json!({ "type": "transcript", "session": "abc", "index": 3, "entry": {
+            "type": "toolCall", "id": "t1", "title": "Edit", "status": "inProgress" } }),
+    )?;
+    round_trip(
+        &DaemonMessage::TurnEnded {
+            session: "abc".into(),
+            outcome: TurnOutcome::Failed {
+                reason: "gone".into(),
+            },
+        },
+        &json!({ "type": "turnEnded", "session": "abc", "outcome": { "type": "failed", "reason": "gone" } }),
     )
 }
 

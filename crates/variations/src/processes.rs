@@ -51,6 +51,14 @@ impl From<StoreError> for ProcessError {
     }
 }
 
+/// The standard input and output of a tree's first process, for a program the daemon talks to, such
+/// as an agent. Its error output is still discarded until transcripts can redact it.
+#[derive(Debug)]
+pub struct Pipes {
+    pub stdin: std::process::ChildStdin,
+    pub stdout: std::process::ChildStdout,
+}
+
 /// A running tree.
 #[derive(Debug)]
 pub struct Running {
@@ -149,15 +157,44 @@ impl<'a> Processes<'a> {
     /// # Errors
     /// If the process cannot be started or recorded. A tree that started is stopped again.
     pub fn start(&self, spec: &Spec) -> Result<Running, ProcessError> {
+        self.spawn(spec, false)
+    }
+
+    /// Starts `spec` as a contained tree, like [`Self::start`], with its standard input and output
+    /// connected to the daemon.
+    ///
+    /// # Errors
+    /// If the process cannot be started or recorded. A tree that started is stopped again.
+    pub fn start_piped(&self, spec: &Spec) -> Result<(Running, Pipes), ProcessError> {
+        let mut running = self.spawn(spec, true)?;
+        let stdin = running.child.stdin().take();
+        let stdout = running.child.stdout().take();
+        if let (Some(stdin), Some(stdout)) = (stdin, stdout) {
+            return Ok((running, Pipes { stdin, stdout }));
+        }
+        let _ = self.stop(running, Duration::ZERO);
+        Err(ProcessError::Start(std::io::Error::other(
+            "the process started without pipes",
+        )))
+    }
+
+    fn spawn(&self, spec: &Spec, piped: bool) -> Result<Running, ProcessError> {
         let id = new_id()?;
+        let io = || {
+            if piped {
+                std::process::Stdio::piped()
+            } else {
+                std::process::Stdio::null()
+            }
+        };
         let mut command = CommandWrap::with_new(&spec.program, |command| {
             // Output is discarded until transcripts arrive in Phase 3, where it must be redacted
             // before it is shown or stored, since development servers can print environment values.
             command
                 .args(&spec.args)
                 .current_dir(&spec.dir)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
+                .stdin(io())
+                .stdout(io())
                 .stderr(std::process::Stdio::null());
             for (key, value) in &spec.env {
                 command.env(key, value);

@@ -102,6 +102,16 @@ impl<'a> Copies<'a> {
         Ok(record)
     }
 
+    /// The commit a copy was made at. Copies are never committed to, so this stays the same.
+    ///
+    /// # Errors
+    /// If git cannot read the copy.
+    pub fn commit_of(copy: &Path) -> Result<String, CopyError> {
+        git::run(copy, &["rev-parse", "HEAD"])
+            .map(|out| out.trim().to_owned())
+            .map_err(CopyError::Git)
+    }
+
     /// Removes a copy and forgets it.
     ///
     /// # Errors
@@ -238,6 +248,16 @@ mod tests {
         assert!(!copy.path.exists());
         assert_eq!(worktrees(&s.repo), 1);
         assert_eq!(s.store.copies().unwrap(), Vec::<CopyRecord>::new());
+    }
+
+    #[test]
+    fn a_copy_knows_the_commit_it_was_made_at() {
+        let s = setup("copy-commit");
+        let copy = Copies::new(&s.store, s.copies_dir.clone())
+            .create(&s.repo, "main")
+            .unwrap();
+        let main = git::run(&s.repo, &["rev-parse", "main"]).unwrap();
+        assert_eq!(Copies::commit_of(&copy.path).unwrap(), main.trim());
     }
 
     #[test]

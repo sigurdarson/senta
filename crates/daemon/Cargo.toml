@@ -7,6 +7,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+agents.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 protocol.workspace = true
@@ -14,6 +15,10 @@ variations.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
+
+[dev-dependencies]
+# Paused time makes the idle tests exact instead of racing a real clock.
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

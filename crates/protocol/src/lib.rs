@@ -23,9 +23,10 @@ impl fmt::Debug for Token {
     }
 }
 
-/// The single line the daemon writes to standard output once it is listening.
-///
-/// Only the process that started the daemon can read it, which is how the token is shared.
+/// Where a running daemon listens, and the token to present. The daemon writes it as one line to the
+/// standard output of whoever started it, and keeps it in a connection file in its data folder that
+/// only its owner can read. Starting the daemon again while one runs prints the running one's line,
+/// so a client always finds the daemon the same way. See docs/decisions/0041.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonReady {
@@ -43,6 +44,43 @@ pub struct DaemonReady {
 pub enum ClientMessage {
     /// The first message on every connection.
     Hello { token: Token, protocol_version: u32 },
+    /// Asks the daemon to stop everything it runs and exit. Only accepted after a welcome.
+    Stop,
+    /// Makes a new copy of `project` at `base` and starts `agent` in it. Answered by
+    /// `sessionStarted`, or by `failed` with the same `request`.
+    StartSession {
+        request: u32,
+        project: String,
+        base: String,
+        agent: String,
+    },
+    /// Sends a prompt to a session's agent. Its transcript arrives as `transcript` messages, and
+    /// `turnEnded` says when the turn is over. A session runs one turn at a time.
+    Prompt {
+        request: u32,
+        session: String,
+        text: String,
+    },
+    /// Asks the agent to end the session's current turn early.
+    Cancel { request: u32, session: String },
+    /// Stops the session's agent and removes its copy, with everything in it.
+    Discard { request: u32, session: String },
+    /// Asks for a session's transcript so far, redacted. Answered by `history`.
+    History { request: u32, session: String },
+    /// Starts a new session from one of a session's snapshots: a new copy holding that snapshot's
+    /// files, with a new agent. The original is untouched. Answered by `sessionStarted`.
+    Fork {
+        request: u32,
+        session: String,
+        snapshot: String,
+    },
+    /// Puts a session's copy back as it was at one of its snapshots. The present is snapshotted
+    /// first, so this can be undone too. Refused while a turn runs.
+    Restore {
+        request: u32,
+        session: String,
+        snapshot: String,
+    },
 }
 
 /// Messages the daemon sends to a client.
@@ -60,6 +98,132 @@ pub enum DaemonMessage {
     },
     /// The connection is refused. The daemon closes it after sending this.
     Rejected { reason: RejectReason },
+    /// Sent once after the welcome, so a client that connects later sees what is already running.
+    State {
+        agents: Vec<String>,
+        sessions: Vec<Session>,
+    },
+    /// A request could not be carried out. Sent only to the client that made it.
+    Failed { request: u32, reason: String },
+    /// A session started. Sent to every client; `request` is the one that asked for it.
+    SessionStarted { request: u32, session: Session },
+    /// One more entry in a session's transcript, already redacted (decision 0045). Sent to every
+    /// client. `index` is its place in the transcript, counting from zero, so a client that also
+    /// asked for the history can tell which entries it already has.
+    Transcript {
+        session: String,
+        index: u32,
+        entry: TranscriptEntry,
+    },
+    /// A session's transcript so far, already redacted. The entry at position `i` has index `i`.
+    History {
+        request: u32,
+        session: String,
+        entries: Vec<TranscriptEntry>,
+    },
+    /// A session's turn is over. Sent to every client.
+    TurnEnded {
+        session: String,
+        outcome: TurnOutcome,
+    },
+    /// A session is gone: discarded, or its agent exited. Sent to every client.
+    SessionEnded { session: String, reason: String },
+    /// A session's agent started or stopped. Sent to every client.
+    SessionChanged { session: Session },
+    /// A session's copy was snapshotted. Sent to every client.
+    Snapshot { session: String, snapshot: Snapshot },
+    /// A session's copy was put back as it was at `snapshot`. Sent to every client.
+    Restored { session: String, snapshot: String },
+}
+
+/// A snapshot of a session's copy, taken after a turn or around a restore (decision 0044).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub id: String,
+    pub label: String,
+}
+
+/// A running agent session, in its own copy of a project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    pub id: String,
+    pub agent: String,
+    pub project: String,
+    pub base: String,
+    /// Whether a turn or a restore is running.
+    pub busy: bool,
+    /// Whether its agent is running. A session whose agent is not running, for example after the
+    /// daemon restarted, starts it again with the next prompt.
+    pub active: bool,
+    /// The session it was forked from, if it was.
+    pub forked_from: Option<String>,
+    /// Its snapshots, oldest first. The first is the copy as the session started.
+    pub snapshots: Vec<Snapshot>,
+}
+
+/// What happened in a session, as the person sees it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum TranscriptEntry {
+    /// The prompt a person sent.
+    Prompt { text: String },
+    /// Part of the agent's reply. Consecutive parts belong together.
+    AgentText { text: String },
+    /// Part of the agent's reasoning, where it shares it.
+    AgentThought { text: String },
+    /// The agent started using a tool.
+    ToolCall {
+        id: String,
+        title: String,
+        status: ToolStatus,
+    },
+    /// A tool call changed.
+    ToolCallUpdate {
+        id: String,
+        title: Option<String>,
+        status: Option<ToolStatus>,
+    },
+    /// The agent asked for permission, and what the daemon answered (decision 0042).
+    Permission {
+        tool_call: String,
+        title: Option<String>,
+        allowed: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolStatus {
+    Pending,
+    InProgress,
+    Completed,
+    Failed,
+}
+
+/// How a turn ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum TurnOutcome {
+    /// The agent finished.
+    Completed,
+    /// The turn was cancelled.
+    Cancelled,
+    /// The agent declined to continue.
+    Refused,
+    /// The agent hit a limit, such as its token budget.
+    Limit,
+    /// The turn could not finish, for example because the agent exited.
+    Failed { reason: String },
 }
 
 /// Why the daemon refused a connection.
@@ -85,6 +249,11 @@ pub fn typescript() -> String {
         ClientMessage::decl(&cfg),
         DaemonMessage::decl(&cfg),
         RejectReason::decl(&cfg),
+        Session::decl(&cfg),
+        Snapshot::decl(&cfg),
+        TranscriptEntry::decl(&cfg),
+        ToolStatus::decl(&cfg),
+        TurnOutcome::decl(&cfg),
     ];
     let mut out = String::from(
         "// Generated from crates/protocol by `pnpm run generate`. Do not edit by hand.\n\n",

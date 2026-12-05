@@ -9,7 +9,7 @@ Until now the daemon exited when its standard input closed, which happened when 
 ## Decision
 
 - **The daemon runs on its own.** The interface connects to a daemon that is already running, and starts one only if none is.
-- **A running daemon is found through a connection file** in its data folder. The file holds its port and token and is readable by its owner only. A client reads the file, connects, and presents the token as before. A file whose daemon no longer answers is treated as stale and replaced.
+- **A running daemon is found through a connection file** in its data folder. The file holds its port and token and is readable by its owner only. A client finds the daemon by starting it: a daemon that finds one already running prints the running one's connection line and exits, so a client reads one line either way and never depends on the data folder's location or the file's format. Which daemon is live is decided by a lock the operating system releases when its holder exits, never by the file. A file left by a daemon that was killed is removed by the next one before anyone is pointed to it.
 - **Only one daemon runs per data folder.** A second daemon that finds a live one exits at once.
 - **It still never leaks.** It stops itself once it has had no connected client and no running work, such as agent sessions or variations, for a set idle period. Quitting the app can also ask it to stop. Stopping always runs the same cleanup as before: every process tree it started is stopped, and copies are left recorded for the next start.
 - **Recovery still runs at every start** (0033, 0034), so a daemon that was killed outright leaves nothing that the next one does not clean up.

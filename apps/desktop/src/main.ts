@@ -1,15 +1,28 @@
-// The Electron main process. It starts the daemon, opens one window, and holds no state of its own.
-// With --smoke-test it opens the window hidden, waits for the page to connect to the daemon, and
-// exits 0 on success or 1 on failure. CI uses this to prove the app launches and talks to the daemon.
+// The Electron main process. It finds or starts the daemon, opens one window, and holds no state of
+// its own. The daemon outlives it (docs/decisions/0041). With --smoke-test it opens the window hidden,
+// waits for the page to connect to the daemon, stops the daemon, and exits 0 on success or 1 on
+// failure. CI uses this to prove the app launches and talks to the daemon.
 
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import { availableParallelism, totalmem } from "node:os";
 import { join, normalize, relative, isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
-import type { Readable, Writable } from "node:stream";
+import type { Readable } from "node:stream";
 import { pathToFileURL } from "node:url";
-import { app, BrowserWindow, ipcMain, net, protocol, session } from "electron";
-import type { DaemonReady } from "@senta/protocol";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  net,
+  protocol,
+  session,
+} from "electron";
+import {
+  PROTOCOL_VERSION,
+  type ClientMessage,
+  type DaemonReady,
+} from "@senta/protocol";
 import { CHANNELS, isConnectionStatus, isPageError } from "./bridge.ts";
 import { describeError, startErrorReporting } from "./error-reporting.ts";
 import { executableName } from "./platform.ts";
@@ -17,6 +30,7 @@ import { executableName } from "./platform.ts";
 const SCHEME = "app";
 const SMOKE_TEST = process.argv.includes("--smoke-test");
 const SMOKE_TEST_TIMEOUT_MS = 30_000;
+const DAEMON_STOP_TIMEOUT_MS = 10_000;
 const SMOKE_RESULT_PREFIX = "smoke result: ";
 
 const appRoot = join(import.meta.dirname, "..");
@@ -66,27 +80,39 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
-type Daemon = ChildProcessByStdio<Writable, Readable, null>;
+type Daemon = ChildProcessByStdio<null, Readable, null>;
 
 let daemon: Daemon | undefined;
+let connection: DaemonReady | undefined;
 let stopping = false;
 
+/**
+ * Starts the daemon, which prints one line saying where to connect. If a daemon already runs for the
+ * same data folder, the process started here prints that daemon's line and exits at once, so both
+ * cases look the same from here.
+ */
 function startDaemon(): { process: Daemon; ready: Promise<DaemonReady> } {
-  // The daemon exits when its standard input closes, so it cannot outlive this process.
   // A smoke test's daemon keeps its data in the smoke test's temporary folder, never the real one.
   const dataArgs =
     smokeTestData === undefined
       ? []
       : ["--data-dir", join(smokeTestData, "daemon")];
+  // Detached, so it keeps running when this app quits and is not stopped with it by a terminal.
+  // Its output is not kept: nothing here would read it once the app has quit, and a write to a
+  // closed pipe would fail. A smoke test shows it, and stops the daemon before it exits.
   const child = spawn(
     daemonPath,
     ["--reports-dir", reporter.dir, ...dataArgs],
     {
-      stdio: ["pipe", "pipe", "inherit"],
+      detached: true,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", SMOKE_TEST ? "inherit" : "ignore"],
     },
   );
+  child.unref();
   child.once("exit", (code, signal) => {
-    if (stopping) {
+    // Exiting with success after printing its line is how a second daemon points to the first.
+    if (stopping || (code === 0 && !SMOKE_TEST)) {
       return;
     }
     reporter.report("process", "the daemon exited unexpectedly", undefined, {
@@ -108,6 +134,8 @@ function startDaemon(): { process: Daemon; ready: Promise<DaemonReady> } {
         typeof parsed.port === "number" &&
         typeof parsed.token === "string"
       ) {
+        // The daemon writes nothing more, and must not be held by this app once it quits.
+        child.stdout.destroy();
         return { port: parsed.port, token: parsed.token };
       }
       throw new Error("the daemon announced an invalid connection");
@@ -117,17 +145,47 @@ function startDaemon(): { process: Daemon; ready: Promise<DaemonReady> } {
   return { process: child, ready };
 }
 
-function stopDaemon(child: Daemon | undefined): Promise<void> {
+/**
+ * Asks the daemon to stop and waits for it to exit. Only a smoke test does this: it started the
+ * daemon in its own data folder, and must leave nothing running. Returns whether it stopped in time.
+ */
+async function stopDaemon(
+  child: Daemon | undefined,
+  at: DaemonReady | undefined,
+): Promise<boolean> {
   stopping = true;
   if (child?.exitCode !== null || child.signalCode !== null) {
-    return Promise.resolve();
+    return true;
   }
-  return new Promise((resolve) => {
+  const exited = new Promise<boolean>((resolve) => {
     child.once("exit", () => {
-      resolve();
+      resolve(true);
     });
-    child.stdin.end();
   });
+  if (at !== undefined) {
+    const socket = new WebSocket(`ws://127.0.0.1:${String(at.port)}`);
+    socket.addEventListener("open", () => {
+      const messages: ClientMessage[] = [
+        { type: "hello", token: at.token, protocolVersion: PROTOCOL_VERSION },
+        { type: "stop" },
+      ];
+      for (const message of messages) {
+        socket.send(JSON.stringify(message));
+      }
+    });
+  }
+  const stopped = await Promise.race([
+    exited,
+    new Promise<boolean>((resolve) =>
+      setTimeout(() => {
+        resolve(false);
+      }, DAEMON_STOP_TIMEOUT_MS),
+    ),
+  ]);
+  if (!stopped) {
+    child.kill();
+  }
+  return stopped;
 }
 
 // Serves the bundled page from app:// instead of file://, so the page cannot read arbitrary files.
@@ -196,13 +254,20 @@ function measure(): { startupMs: number; memoryMb: number } {
 
 let finishing = false;
 
-/** Stops the daemon and exits. Later calls, for example from errors raised while exiting, do nothing. */
+/**
+ * Exits. The daemon keeps running for the next launch, except in a smoke test, which stops it. Later
+ * calls, for example from errors raised while exiting, do nothing.
+ */
 async function finish(code: number): Promise<void> {
   if (finishing) {
     return;
   }
   finishing = true;
-  await stopDaemon(daemon);
+  if (SMOKE_TEST && !(await stopDaemon(daemon, connection))) {
+    console.error("smoke test: the daemon did not stop when asked");
+    app.exit(1);
+    return;
+  }
   // Any error reported during a smoke test fails it.
   if (SMOKE_TEST && reporter.written > 0) {
     console.error(
@@ -252,6 +317,7 @@ async function main(): Promise<void> {
   const started = startDaemon();
   daemon = started.process;
   const ready = await started.ready;
+  connection = ready;
   phase("daemon ready");
   reporter.addSecret(ready.token);
   ipcMain.handle(CHANNELS.daemon, () => ready);
@@ -306,6 +372,13 @@ async function main(): Promise<void> {
     },
   });
   lockDown(window);
+  // The only file system access the page gets: a folder the person chose themselves.
+  ipcMain.handle(CHANNELS.folder, async () => {
+    const chosen = await dialog.showOpenDialog(window, {
+      properties: ["openDirectory"],
+    });
+    return chosen.canceled ? undefined : chosen.filePaths[0];
+  });
   await window.loadURL(`${SCHEME}://renderer/index.html`);
   phase("page loaded");
 }

@@ -26,3 +26,44 @@ pub fn default_data_dir() -> Option<std::path::PathBuf> {
             .map(|dir| dir.join(APP))
     }
 }
+
+/// Creates a new file that only the current user can read or write, failing if it exists. Owner-only
+/// from the moment it exists, so its contents are never readable by anyone else, even briefly. On
+/// Windows, files in the per-user app-data folder are already private to their owner.
+pub fn create_owner_only(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
+/// Opens a file for appending, creating it readable and writable by the current user only if it does
+/// not exist. See [`create_owner_only`] for Windows.
+pub fn append_owner_only(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
+/// For tests: whether only the owner may read or write the file. Always true on Windows, see above.
+#[cfg(test)]
+pub fn is_owner_only(path: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o777 == 0o600)
+    }
+    #[cfg(windows)]
+    {
+        path.exists()
+    }
+}

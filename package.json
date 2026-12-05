@@ -28,7 +28,7 @@
     "app:build": "pnpm --filter @senta/desktop run build",
     "app:smoke": "pnpm --filter @senta/desktop run smoke",
     "fixtures": "node tools/fixtures/cli.ts",
-    "exit-test": "cargo test --locked --package exit-test"
+    "exit-test": "cargo test --locked --package exit-test && node --test packages/protocol/src/sessions.exit.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
