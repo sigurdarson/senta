@@ -48,7 +48,8 @@ impl std::fmt::Display for LinkError {
     }
 }
 
-type Answer = Result<AgentResponse, LinkError>;
+/// The agent's answer to a request.
+pub type Answer = Result<AgentResponse, LinkError>;
 
 /// Requests sent and not yet answered, by id, with the method each answer must be read as.
 #[derive(Default)]
@@ -90,9 +91,30 @@ impl Link {
     /// # Errors
     /// If the agent answers with an error, answers with something else, or its connection closes.
     pub async fn request(&self, request: ClientRequest) -> Answer {
+        self.send(&request).await
+    }
+
+    /// Sends a request now, and returns the wait for its answer. Anything sent after this call
+    /// reaches the agent after the request, even before the answer is awaited, which a caller needs
+    /// when, for example, a cancel must not overtake the prompt it cancels.
+    ///
+    /// # Errors
+    /// The answer is an error if the agent answers with one, answers with something else, or its
+    /// connection closes.
+    pub fn send(&self, request: &ClientRequest) -> impl Future<Output = Answer> + Send + 'static {
+        let sent = self.enqueue(request);
+        async move {
+            match sent {
+                Ok(answered) => answered.await.unwrap_or(Err(LinkError::Closed)),
+                Err(error) => Err(error),
+            }
+        }
+    }
+
+    fn enqueue(&self, request: &ClientRequest) -> Result<oneshot::Receiver<Answer>, LinkError> {
         let method = request.method().to_owned();
         let params =
-            serde_json::to_value(&request).map_err(|e| LinkError::Invalid(e.to_string()))?;
+            serde_json::to_value(request).map_err(|e| LinkError::Invalid(e.to_string()))?;
         let (answer, answered) = oneshot::channel();
         let id = {
             let mut pending = lock(&self.pending);
@@ -109,7 +131,7 @@ impl Link {
             lock(&self.pending).waiting.remove(&id);
             return Err(LinkError::Closed);
         }
-        answered.await.unwrap_or(Err(LinkError::Closed))
+        Ok(answered)
     }
 
     /// Sends a notification, which has no answer.
@@ -229,5 +251,74 @@ impl Reader {
                 .map_err(|e| LinkError::Invalid(e.to_string()))
         };
         let _ = answer.send(result);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agent_client_protocol_schema::v1::{
+        CancelNotification, ContentBlock, PromptRequest, TextContent,
+    };
+
+    /// The agent's side of the link: output it never writes to, until the test ends.
+    struct Silent(std_mpsc::Receiver<Vec<u8>>);
+
+    impl Read for Silent {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            // Blocks until the test drops its sender, then reports the end of the output.
+            let _ = self.0.recv();
+            Ok(0)
+        }
+    }
+
+    /// What the daemon writes to the agent, kept for the test to read.
+    #[derive(Clone, Default)]
+    struct Written(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Written {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            lock_bytes(&self.0).extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn lock_bytes(bytes: &Mutex<Vec<u8>>) -> std::sync::MutexGuard<'_, Vec<u8>> {
+        bytes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    #[test]
+    fn a_request_reaches_the_agent_before_anything_sent_after_it() {
+        let (keep_open, silent) = std_mpsc::channel();
+        let written = Written::default();
+        let (link, _incoming) = Link::new(Silent(silent), written.clone());
+        // Sent but not awaited, as the daemon does with a prompt it may cancel at once.
+        let prompt = PromptRequest::new("s", vec![ContentBlock::Text(TextContent::new("wait"))]);
+        let _answer = link.send(&ClientRequest::PromptRequest(prompt));
+        link.notify(&ClientNotification::CancelNotification(
+            CancelNotification::new("s"),
+        ));
+        let lines = loop {
+            let text = String::from_utf8_lossy(&lock_bytes(&written.0)).into_owned();
+            if text.lines().count() >= 2 {
+                break text;
+            }
+            std::thread::yield_now();
+        };
+        let methods: Vec<String> = lines
+            .lines()
+            .map(|line| {
+                serde_json::from_str::<Value>(line).unwrap()["method"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(methods, ["session/prompt", "session/cancel"]);
+        drop(keep_open);
     }
 }

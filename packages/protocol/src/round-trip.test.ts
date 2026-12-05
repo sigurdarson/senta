@@ -544,6 +544,17 @@ await test(
       (await until("turnEnded", (m) => m.session === id)).message.outcome,
       { type: "cancelled" },
     );
+    // A cancel sent right after its prompt never reaches the agent first, which would leave the
+    // turn running forever.
+    for (let round = 0; round < 10; round += 1) {
+      send(socket, { type: "prompt", request: 50, session: id, text: "wait" });
+      send(socket, { type: "cancel", request: 51, session: id });
+      assert.deepEqual(
+        (await until("turnEnded", (m) => m.session === id)).message.outcome,
+        { type: "cancelled" },
+        `round ${String(round)}`,
+      );
+    }
 
     send(socket, { type: "discard", request: 9, session: id });
     assert.equal(
@@ -717,6 +728,19 @@ await test(
       ...agentFlag,
     );
     const three = await client(await third.ready);
+    // A turn cancelled while the agent is still starting ends as cancelled, without being sent.
+    send(three.socket, {
+      type: "prompt",
+      request: 60,
+      session: session.id,
+      text: "wait",
+    });
+    send(three.socket, { type: "cancel", request: 61, session: session.id });
+    assert.deepEqual(
+      (await three.until("turnEnded", (m) => m.session === session.id)).message
+        .outcome,
+      { type: "cancelled" },
+    );
     const fresh = await prompted(
       three.socket,
       three.until,

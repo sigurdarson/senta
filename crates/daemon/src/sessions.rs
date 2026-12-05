@@ -83,7 +83,14 @@ struct Live {
     turns: u32,
     /// Notes to give the agent with its next prompt, such as that its files were restored.
     notes: Vec<&'static str>,
+    /// Whether the running turn's prompt has reached the agent. Until it has, a cancel is kept
+    /// here instead of sent, so it can never reach the agent before the prompt it cancels.
+    sent: bool,
+    cancelled: bool,
 }
+
+/// The wait for the agent's answer to a turn's prompt, which has already been sent.
+type Answering = std::pin::Pin<Box<dyn std::future::Future<Output = agents::link::Answer> + Send>>;
 
 pub struct Sessions {
     store: Arc<Mutex<Store>>,
@@ -184,6 +191,8 @@ impl Sessions {
                     agent_session: record.agent_session,
                     turns: record.turns,
                     notes: vec![],
+                    sent: false,
+                    cancelled: false,
                 },
             );
         }
@@ -380,6 +389,8 @@ impl Sessions {
                 } else {
                     vec![]
                 },
+                sent: false,
+                cancelled: false,
             },
         );
         let _ = self.events.send(DaemonMessage::SessionStarted {
@@ -457,7 +468,7 @@ impl Sessions {
 
     /// Starts a session's agent again, as its next prompt needs it, and resumes its conversation if
     /// the agent can.
-    async fn wake(self: &Arc<Self>, session: &str) -> Result<(Arc<Link>, SessionId), String> {
+    async fn wake(self: &Arc<Self>, session: &str) -> Result<(), String> {
         let (agent, copy, transcript, resume) = {
             let live = lock(&self.live);
             let found = live
@@ -491,10 +502,6 @@ impl Sessions {
         if !resumed {
             self.record_agent_session(session, &agent_session).await;
         }
-        let handle = (
-            Arc::clone(&agent_process.link),
-            agent_process.acp_session.clone(),
-        );
         let stale = {
             let mut live = lock(&self.live);
             match live.get_mut(session) {
@@ -516,7 +523,7 @@ impl Sessions {
             return Err("the session ended while its agent started".to_owned());
         }
         self.changed(session);
-        Ok(handle)
+        Ok(())
     }
 
     /// Sends a prompt. The turn runs on its own; its end is announced to every client. If the agent
@@ -532,11 +539,10 @@ impl Sessions {
             }
             found.info.busy = true;
             found.turns += 1;
+            found.sent = false;
+            found.cancelled = false;
             (
-                found
-                    .agent
-                    .as_ref()
-                    .map(|agent| (Arc::clone(&agent.link), agent.acp_session.clone())),
+                found.agent.is_some(),
                 found.copy.clone(),
                 Arc::clone(&found.transcript),
                 found.turns,
@@ -547,19 +553,25 @@ impl Sessions {
             &transcript,
             TranscriptEntry::Prompt { text: text.clone() },
         );
+        // With the agent running, the prompt is sent now, before anything else this client sends
+        // can be handled, such as a cancel.
+        let sent = running.then(|| self.dispatch(session, &text));
         // A running turn keeps the daemon from stopping when idle (decision 0041).
         let hold = Hold::new(Arc::clone(&self.holds));
         let this = Arc::clone(self);
         let session = session.to_owned();
         tokio::spawn(async move {
             let _hold = hold;
-            let agent = match running {
-                Some(agent) => Ok(agent),
-                None => this.wake(&session).await,
+            let sent = match sent {
+                Some(sent) => sent,
+                None => match this.wake(&session).await {
+                    Ok(()) => this.dispatch(&session, &text),
+                    Err(reason) => Err(TurnOutcome::Failed { reason }),
+                },
             };
-            let outcome = match agent {
-                Ok((link, acp_session)) => this.turn(&session, &link, acp_session, text).await,
-                Err(reason) => TurnOutcome::Failed { reason },
+            let outcome = match sent {
+                Ok(answering) => answered(answering.await),
+                Err(outcome) => outcome,
             };
             // Snapshotted before the turn is announced as over, so a client never sees a finished
             // turn without its snapshot. A cancelled or failed turn may still have changed files.
@@ -584,32 +596,28 @@ impl Sessions {
         Ok(())
     }
 
-    /// Runs one turn: the prompt, with any notes for the agent first.
-    async fn turn(
-        &self,
-        session: &str,
-        link: &Link,
-        acp_session: SessionId,
-        text: String,
-    ) -> TurnOutcome {
-        let notes = lock(&self.live)
-            .get_mut(session)
-            .map_or_else(Vec::new, |live| std::mem::take(&mut live.notes));
-        let mut prompt: Vec<ContentBlock> = notes
+    /// Sends the running turn's prompt, with any notes for the agent first, unless the turn was
+    /// cancelled before it could be sent. Returns the wait for the agent's answer.
+    fn dispatch(&self, session: &str, text: &str) -> Result<Answering, TurnOutcome> {
+        let mut live = lock(&self.live);
+        let found = live.get_mut(session).ok_or_else(|| TurnOutcome::Failed {
+            reason: "the session ended".to_owned(),
+        })?;
+        if std::mem::take(&mut found.cancelled) {
+            return Err(TurnOutcome::Cancelled);
+        }
+        let agent = found.agent.as_ref().ok_or_else(|| TurnOutcome::Failed {
+            reason: "the session's agent is not running".to_owned(),
+        })?;
+        let mut prompt: Vec<ContentBlock> = std::mem::take(&mut found.notes)
             .into_iter()
             .map(|note| ContentBlock::Text(TextContent::new(note)))
             .collect();
         prompt.push(ContentBlock::Text(TextContent::new(text)));
-        let request = PromptRequest::new(acp_session, prompt);
-        match link.request(ClientRequest::PromptRequest(request)).await {
-            Ok(AgentResponse::PromptResponse(response)) => outcome(response.stop_reason),
-            Ok(_) => TurnOutcome::Failed {
-                reason: "the agent sent an unexpected answer".to_owned(),
-            },
-            Err(error) => TurnOutcome::Failed {
-                reason: error.to_string(),
-            },
-        }
+        let request = PromptRequest::new(agent.acp_session.clone(), prompt);
+        let answering = agent.link.send(&ClientRequest::PromptRequest(request));
+        found.sent = true;
+        Ok(Box::pin(answering))
     }
 
     /// Records snapshots that were taken, tells every client, and ends the session's busy state.
@@ -699,19 +707,26 @@ impl Sessions {
 
     /// Asks the agent to end the current turn early. The turn's end is announced as usual.
     pub fn cancel(&self, session: &str) -> Result<(), String> {
-        let live = lock(&self.live);
+        let mut live = lock(&self.live);
         let found = live
-            .get(session)
+            .get_mut(session)
             .ok_or_else(|| format!("no session {session}"))?;
-        let agent = found
-            .agent
-            .as_ref()
-            .ok_or_else(|| "the session's agent is not running".to_owned())?;
-        agent
-            .link
-            .notify(&agents::acp::ClientNotification::CancelNotification(
-                CancelNotification::new(agent.acp_session.clone()),
-            ));
+        if !found.info.busy {
+            return Err("no turn is running in this session".to_owned());
+        }
+        // A turn whose prompt has not reached the agent yet, for example while the agent starts,
+        // ends as cancelled without being sent.
+        if !found.sent {
+            found.cancelled = true;
+            return Ok(());
+        }
+        if let Some(agent) = &found.agent {
+            agent
+                .link
+                .notify(&agents::acp::ClientNotification::CancelNotification(
+                    CancelNotification::new(agent.acp_session.clone()),
+                ));
+        }
         Ok(())
     }
 
@@ -1038,6 +1053,19 @@ fn snapshot(taken: variations::Snapshot) -> Snapshot {
     Snapshot {
         id: taken.id,
         label: taken.label,
+    }
+}
+
+/// How a turn ended, from the agent's answer to its prompt.
+fn answered(answer: agents::link::Answer) -> TurnOutcome {
+    match answer {
+        Ok(AgentResponse::PromptResponse(response)) => outcome(response.stop_reason),
+        Ok(_) => TurnOutcome::Failed {
+            reason: "the agent sent an unexpected answer".to_owned(),
+        },
+        Err(error) => TurnOutcome::Failed {
+            reason: error.to_string(),
+        },
     }
 }
 
