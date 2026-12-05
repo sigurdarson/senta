@@ -12,7 +12,7 @@ Phase 3 must let any agent turn be undone. Agents write to disk directly (0040),
 - **A snapshot is taken when a session starts, and after every turn that changed the copy,** including turns that were cancelled or failed. A turn that changed nothing makes none. Snapshots after a person's own edits come with those edits in Phase 4.
 - **Restoring puts the copy back as it was at any snapshot.** The present is snapshotted first, and the restored state is recorded as a new snapshot, so history stays linear and every restore can be undone. A restore is refused while a turn runs. The agent is told with its next prompt that its files were restored, since its memory of them may be wrong.
 - **A snapshot holds what git would track in the copy.** Files the project ignores, which include dependencies and the environment files copied in (0036), are never snapshotted and are left alone by a restore, so no environment value is written into a snapshot.
-- **Only git plumbing is used,** so the person's hooks and signing settings never run on a snapshot.
+- **Only git plumbing is used, with no content conversion,** so the person's hooks and signing settings never run on a snapshot, and no line-ending or filter setting, the person's or the project's, changes a file on its way in or out. A restore gives back exactly the bytes that were there.
 - **Snapshots live and die with their copy.** Discarding a session removes them; recovery removes those of copies that are gone.
 
 ## Alternatives rejected
