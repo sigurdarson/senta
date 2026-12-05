@@ -2,16 +2,19 @@
 
 import { useEffect, useState, type SubmitEvent } from "react";
 import type { Session, TranscriptEntry, TurnOutcome } from "@senta/protocol";
+import { isPreviewUrl, type Bridge } from "../bridge.ts";
 import { blocks, type Block } from "./blocks.ts";
 import type { Client } from "./client.ts";
 
 export function SessionDetail({
   client,
+  api,
   session,
   transcript,
   outcome,
 }: {
   client: Client;
+  api: Bridge;
   session: Session;
   transcript: readonly (TranscriptEntry | undefined)[] | undefined;
   outcome: TurnOutcome | undefined;
@@ -30,7 +33,7 @@ export function SessionDetail({
       <Transcript blocks={blocks(transcript ?? [])} />
       <Ending outcome={session.busy ? undefined : outcome} />
       <Prompt client={client} session={session} />
-      <PreviewControl client={client} session={session} />
+      <PreviewControl client={client} api={api} session={session} />
       <Snapshots client={client} session={session} />
     </section>
   );
@@ -141,13 +144,21 @@ function Prompt({ client, session }: { client: Client; session: Session }) {
 
 function PreviewControl({
   client,
+  api,
   session,
 }: {
   client: Client;
+  api: Bridge;
   session: Session;
 }) {
   const preview = session.preview;
   const running = preview.type === "running" || preview.type === "starting";
+  // Changing the key reloads the frame from its address.
+  const [loads, setLoads] = useState(0);
+  const url =
+    preview.type === "running" && isPreviewUrl(preview.url)
+      ? preview.url
+      : undefined;
   return (
     <section aria-label="Preview">
       <h2>Preview</h2>
@@ -158,17 +169,49 @@ function PreviewControl({
         {preview.type === "running" && `Running at ${preview.url}`}
         {preview.type === "failed" && `Could not run: ${preview.reason}`}
       </p>
-      <button
-        onClick={() => {
-          client.send((request) => ({
-            type: running ? "stopPreview" : "startPreview",
-            request,
-            session: session.id,
-          }));
-        }}
-      >
-        {running ? "Stop preview" : "Start preview"}
-      </button>
+      <span className="row">
+        <button
+          onClick={() => {
+            client.send((request) => ({
+              type: running ? "stopPreview" : "startPreview",
+              request,
+              session: session.id,
+            }));
+          }}
+        >
+          {running ? "Stop preview" : "Start preview"}
+        </button>
+        {url !== undefined && (
+          <>
+            <button
+              onClick={() => {
+                setLoads((count) => count + 1);
+              }}
+            >
+              Reload
+            </button>
+            <button
+              onClick={() => {
+                api.openPreview(url);
+              }}
+            >
+              Open in browser
+            </button>
+          </>
+        )}
+      </span>
+      {url !== undefined && (
+        <>
+          {/* The project runs on its own origin, sandboxed, without popups or access to the app. */}
+          <iframe
+            key={loads}
+            className="preview"
+            src={url}
+            title={`Preview of ${session.agent} on ${session.project}`}
+            sandbox="allow-scripts allow-same-origin allow-forms allow-modals"
+          />
+        </>
+      )}
     </section>
   );
 }

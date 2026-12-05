@@ -20,6 +20,8 @@ export interface Bridge {
   reportError(error: PageError): void;
   /** Asks the person to choose a folder. Resolves with its path, or undefined if they cancel. */
   chooseFolder(): Promise<string | undefined>;
+  /** Opens a session's preview in the person's browser. Anything but a preview address is ignored. */
+  openPreview(url: string): void;
 }
 
 export interface PageError {
@@ -35,12 +37,32 @@ export const CHANNELS: {
   readonly status: string;
   readonly error: string;
   readonly folder: string;
+  readonly preview: string;
 } = {
   daemon: "daemon:connection",
   status: "daemon:status",
   error: "page:error",
   folder: "dialog:folder",
+  preview: "shell:preview",
 };
+
+/**
+ * Whether `url` is a session's preview address as the daemon gives it: plain http, on a hostname
+ * under localhost, which only this machine can reach (decision 0037). The page shows only such
+ * addresses in its frames, and only such addresses are opened in a browser.
+ */
+export function isPreviewUrl(url: string): boolean {
+  if (!URL.canParse(url)) {
+    return false;
+  }
+  const parsed = new URL(url);
+  return (
+    parsed.protocol === "http:" &&
+    parsed.hostname.endsWith(".localhost") &&
+    parsed.username === "" &&
+    parsed.password === ""
+  );
+}
 
 export function isConnectionStatus(value: unknown): value is ConnectionStatus {
   if (typeof value !== "object" || value === null || !("state" in value)) {
