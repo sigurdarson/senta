@@ -288,3 +288,12 @@ textarea {
   background: #121212;
   border-radius: 4px;
 }
+
+.snapshots li.kept strong {
+  color: #e8a77a;
+}
+
+.detail-inline {
+  opacity: 0.6;
+  font-size: 12px;
+}

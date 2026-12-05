@@ -35,7 +35,7 @@ use protocol::{
 };
 use tokio::sync::{broadcast, mpsc, watch};
 use variations::{
-    Copies, Limits, Processes, Running, SessionRecord, Snapshots, Store, command_spec,
+    Copies, KeptPoint, Limits, Processes, Running, SessionRecord, Snapshots, Store, command_spec,
 };
 
 use crate::Hold;
@@ -182,7 +182,19 @@ impl Sessions {
                 let Some(copy) = store.copy(&record.id).map_err(|e| e.to_string())? else {
                     continue;
                 };
-                let taken = snapshots.list(&record.id, &copy.path)?;
+                let kept = store.kept(&record.id).map_err(|e| e.to_string())?;
+                let taken: Vec<Snapshot> = snapshots
+                    .list(&record.id, &copy.path)?
+                    .into_iter()
+                    .map(|taken| {
+                        let mut shown = snapshot(taken);
+                        shown.kept = kept
+                            .iter()
+                            .find(|point| point.snapshot == shown.id)
+                            .map(|point| point.name.clone());
+                        shown
+                    })
+                    .collect();
                 let secrets = secrets_for(Path::new(&record.project), &copy.path);
                 let path = transcript::path(&transcripts_dir, &record.id);
                 let transcript = Transcript::open(&path, secrets)?;
@@ -203,7 +215,7 @@ impl Sessions {
                 active: false,
                 forked_from: record.forked_from,
                 preview: Preview::Stopped,
-                snapshots: taken.into_iter().map(snapshot).collect(),
+                snapshots: taken,
             };
             live.insert(
                 record.id,
@@ -706,6 +718,102 @@ impl Sessions {
                 snapshot,
             });
         }
+    }
+
+    /// Marks a snapshot as a point worth keeping, named `name` (decision 0053). Without one, the copy
+    /// as it is now is snapshotted first, unless nothing changed since the latest snapshot.
+    pub async fn keep(
+        &self,
+        session: &str,
+        target: Option<String>,
+        name: &str,
+    ) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("a kept point needs a name".to_owned());
+        }
+        if name.chars().count() > MAX_KEPT_NAME {
+            return Err(format!(
+                "a kept point's name can be at most {MAX_KEPT_NAME} characters"
+            ));
+        }
+        let target = match target {
+            Some(target) => target,
+            None => self.snapshot_now(session, name).await?,
+        };
+        {
+            let live = lock(&self.live);
+            let found = live
+                .get(session)
+                .ok_or_else(|| format!("no session {session}"))?;
+            if !found.info.snapshots.iter().any(|s| s.id == target) {
+                return Err(format!("no snapshot {target} in this session"));
+            }
+        }
+        let store = Arc::clone(&self.store);
+        let (id, point) = (
+            session.to_owned(),
+            KeptPoint {
+                snapshot: target.clone(),
+                name: name.to_owned(),
+                kept_at_ms: now_ms(),
+            },
+        );
+        blocking(move || lock(&store).keep(&id, &point).map_err(|e| e.to_string())).await?;
+        if let Some(live) = lock(&self.live).get_mut(session)
+            && let Some(shown) = live.info.snapshots.iter_mut().find(|s| s.id == target)
+        {
+            shown.kept = Some(name.to_owned());
+        }
+        self.changed(session);
+        Ok(())
+    }
+
+    /// Snapshots a session's copy as it is now, for keeping. Returns the latest snapshot if nothing
+    /// changed since it.
+    async fn snapshot_now(&self, session: &str, name: &str) -> Result<String, String> {
+        let (copy, latest) = {
+            let live = lock(&self.live);
+            let found = live
+                .get(session)
+                .ok_or_else(|| format!("no session {session}"))?;
+            if found.info.busy {
+                return Err("a turn is running in this session; keep a snapshot instead".to_owned());
+            }
+            let latest = found
+                .info
+                .snapshots
+                .last()
+                .map(|s| s.id.clone())
+                .ok_or_else(|| "the session has no snapshot yet".to_owned())?;
+            (found.copy.clone(), latest)
+        };
+        let snapshots = Arc::clone(&self.snapshots);
+        let (id, label) = (session.to_owned(), format!("kept as {name}"));
+        let taken = blocking(move || snapshots.snapshot(&id, &copy, &label)).await?;
+        let Some(taken) = taken else {
+            return Ok(latest);
+        };
+        let id = taken.id.clone();
+        self.finish(session, Ok(vec![taken]));
+        Ok(id)
+    }
+
+    /// Takes the mark off a kept point. The snapshot stays.
+    pub async fn unkeep(&self, session: &str, target: &str) -> Result<(), String> {
+        if !lock(&self.live).contains_key(session) {
+            return Err(format!("no session {session}"));
+        }
+        let store = Arc::clone(&self.store);
+        let (id, at) = (session.to_owned(), target.to_owned());
+        blocking(move || lock(&store).unkeep(&id, &at).map_err(|e| e.to_string())).await?;
+        if let Some(live) = lock(&self.live).get_mut(session)
+            && let Some(shown) = live.info.snapshots.iter_mut().find(|s| s.id == target)
+        {
+            shown.kept = None;
+        }
+        self.changed(session);
+        Ok(())
     }
 
     /// Puts a session's copy back as it was at `target`, one of its snapshots.
@@ -1299,7 +1407,18 @@ fn snapshot(taken: variations::Snapshot) -> Snapshot {
     Snapshot {
         id: taken.id,
         label: taken.label,
+        kept: None,
     }
+}
+
+/// The longest name a kept point may have.
+const MAX_KEPT_NAME: usize = 100;
+
+fn now_ms() -> i64 {
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
 }
 
 /// How a turn ended, from the agent's answer to its prompt.
