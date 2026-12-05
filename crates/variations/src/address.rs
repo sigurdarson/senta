@@ -124,8 +124,20 @@ mod tests {
         assert_ne!(hostname("a1b2c3"), hostname("d4e5f6"));
     }
 
+    /// Held by every test here that takes a port from the system. Tests run in parallel, and the
+    /// system may hand a port that `free_port` just released to another test's server, so the test
+    /// that checks the released port can be taken would fail because of its neighbour.
+    static PORTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn ports() -> std::sync::MutexGuard<'static, ()> {
+        PORTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     #[test]
     fn free_ports_can_be_listened_on() {
+        let _ports = ports();
         let port = free_port().unwrap();
         assert_ne!(port, 0);
         assert!(TcpListener::bind(SocketAddr::from((LISTEN_HOST, port))).is_ok());
@@ -133,7 +145,10 @@ mod tests {
 
     /// A tiny server that answers 503 until `ready` is set, then 200, and records the Host header.
     fn server(ready: Arc<AtomicBool>, hosts: Arc<std::sync::Mutex<Vec<String>>>) -> u16 {
-        let listener = TcpListener::bind(SocketAddr::from((LISTEN_HOST, 0))).unwrap();
+        let listener = {
+            let _ports = ports();
+            TcpListener::bind(SocketAddr::from((LISTEN_HOST, 0))).unwrap()
+        };
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
