@@ -25,7 +25,12 @@ function after(...messages: DaemonMessage[]): View {
 await test("a connection shows what the daemon has, then follows its sessions", () => {
   const view = after(
     { type: "welcome", protocolVersion: 1, daemonVersion: "0.0.0" },
-    { type: "state", agents: ["claude"], sessions: [session("a")] },
+    {
+      type: "state",
+      agents: ["claude"],
+      sessions: [session("a")],
+      terminals: [],
+    },
     { type: "sessionStarted", request: 1, session: session("b") },
     { type: "sessionChanged", session: session("a", { active: false }) },
     { type: "sessionEnded", session: "b", reason: "discarded" },
@@ -40,7 +45,7 @@ await test("a connection shows what the daemon has, then follows its sessions", 
 
 await test("a turn is busy from its prompt until it ends, and its snapshot is added", () => {
   const started = after(
-    { type: "state", agents: [], sessions: [session("a")] },
+    { type: "state", agents: [], sessions: [session("a")], terminals: [] },
     {
       type: "transcript",
       session: "a",
@@ -90,7 +95,7 @@ await test("a refused connection says why", () => {
 
 await test("a transcript is assembled from live entries and the history, in any order", () => {
   const view = after(
-    { type: "state", agents: [], sessions: [session("a")] },
+    { type: "state", agents: [], sessions: [session("a")], terminals: [] },
     {
       type: "transcript",
       session: "a",
@@ -126,7 +131,7 @@ await test("a transcript is assembled from live entries and the history, in any 
 
 await test("the latest changes asked for are kept per session, and go with it", () => {
   const view = after(
-    { type: "state", agents: [], sessions: [session("a")] },
+    { type: "state", agents: [], sessions: [session("a")], terminals: [] },
     {
       type: "changes",
       request: 1,
@@ -157,4 +162,27 @@ await test("the latest changes asked for are kept per session, and go with it", 
     reason: "discarded",
   });
   assert.equal(gone.changes["a"], undefined);
+});
+
+await test("terminals are listed as they open and close", () => {
+  const view = after(
+    {
+      type: "state",
+      agents: [],
+      sessions: [session("a")],
+      terminals: [{ id: "t1", session: "a" }],
+    },
+    {
+      type: "terminalOpened",
+      request: 1,
+      terminal: { id: "t2", session: "a" },
+    },
+    {
+      type: "terminalOpened",
+      request: 1,
+      terminal: { id: "t2", session: "a" },
+    },
+    { type: "terminalClosed", terminal: "t1", session: "a" },
+  );
+  assert.deepEqual(view.terminals, [{ id: "t2", session: "a" }]);
 });

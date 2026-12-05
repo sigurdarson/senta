@@ -4,6 +4,7 @@
 import type {
   DaemonMessage,
   FileChange,
+  TerminalInfo,
   Session,
   TranscriptEntry,
   TurnOutcome,
@@ -32,6 +33,8 @@ export interface View {
   >;
   /** How each session's latest turn ended. */
   readonly outcomes: Readonly<Record<string, TurnOutcome>>;
+  /** Every open terminal, and its session. */
+  readonly terminals: readonly TerminalInfo[];
   /** The changes this page last asked for, per session, and between which snapshots. */
   readonly changes: Readonly<
     Record<
@@ -56,6 +59,7 @@ export const initial: View = {
   transcripts: {},
   outcomes: {},
   changes: {},
+  terminals: [],
 };
 
 /** The view with entries placed in a session's transcript, keeping any already there. */
@@ -120,7 +124,25 @@ export function apply(view: View, message: DaemonMessage): View {
         },
       };
     case "state":
-      return { ...view, agents: message.agents, sessions: message.sessions };
+      return {
+        ...view,
+        agents: message.agents,
+        sessions: message.sessions,
+        terminals: message.terminals,
+      };
+    case "terminalOpened":
+      return view.terminals.some((t) => t.id === message.terminal.id)
+        ? view
+        : { ...view, terminals: [...view.terminals, message.terminal] };
+    case "terminalClosed":
+      return {
+        ...view,
+        terminals: view.terminals.filter((t) => t.id !== message.terminal),
+      };
+    // Output goes straight to the terminal that shows it, not into the view.
+    case "terminalOutput":
+    case "terminalAttached":
+      return view;
     case "sessionStarted":
     case "sessionChanged":
       return put(view, message.session);

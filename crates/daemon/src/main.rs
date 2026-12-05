@@ -12,6 +12,7 @@ mod instance;
 mod platform;
 mod reports;
 mod sessions;
+mod terminals;
 mod token;
 mod transcript;
 
@@ -407,6 +408,27 @@ fn handle(
         ClientMessage::StartPreview { request, session } => {
             answer(request, sessions.start_preview(&session).map(|()| None));
         }
+        ClientMessage::TerminalInput { terminal, data } => {
+            // Typing into a terminal that just closed needs no answer.
+            let _ = sessions.terminals().input(&terminal, data);
+        }
+        ClientMessage::ResizeTerminal {
+            terminal,
+            cols,
+            rows,
+        } => {
+            let _ = sessions.terminals().resize(&terminal, cols, rows);
+        }
+        ClientMessage::AttachTerminal { request, terminal } => answer(
+            request,
+            sessions.terminals().attach(&terminal).map(|data| {
+                Some(DaemonMessage::TerminalAttached {
+                    request,
+                    terminal,
+                    data,
+                })
+            }),
+        ),
         ClientMessage::History { request, session } => answer(
             request,
             sessions.history(&session).map(|entries| {
@@ -489,11 +511,27 @@ async fn carry_out(
         ClientMessage::Discard { request, session } => {
             (request, none(sessions.discard(&session).await))
         }
+        ClientMessage::OpenTerminal {
+            request,
+            session,
+            cols,
+            rows,
+        } => (
+            request,
+            none(sessions.open_terminal(request, &session, cols, rows).await),
+        ),
+        ClientMessage::CloseTerminal { request, terminal } => {
+            sessions.terminals().close(&terminal).await;
+            (request, Ok(None))
+        }
         ClientMessage::Hello { .. }
         | ClientMessage::Stop
         | ClientMessage::Prompt { .. }
         | ClientMessage::Cancel { .. }
         | ClientMessage::StartPreview { .. }
+        | ClientMessage::TerminalInput { .. }
+        | ClientMessage::ResizeTerminal { .. }
+        | ClientMessage::AttachTerminal { .. }
         | ClientMessage::History { .. } => return None,
     })
 }

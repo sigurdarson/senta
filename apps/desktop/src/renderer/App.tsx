@@ -44,6 +44,9 @@ export function App({ client, api }: { client: Client; api: Bridge }) {
                 transcript={view.transcripts[current.id]}
                 outcome={view.outcomes[current.id]}
                 changes={view.changes[current.id]}
+                terminals={view.terminals.filter(
+                  (terminal) => terminal.session === current.id,
+                )}
               />
             )}
           </div>

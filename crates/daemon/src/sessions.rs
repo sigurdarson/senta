@@ -39,6 +39,7 @@ use variations::{
 };
 
 use crate::Hold;
+use crate::terminals::Terminals;
 use crate::transcript::{self, Transcript};
 
 /// How long an agent has to start and open a session. Generous, because an agent installed through a
@@ -118,6 +119,7 @@ pub struct Sessions {
     events: broadcast::Sender<DaemonMessage>,
     holds: Arc<watch::Sender<usize>>,
     closing: AtomicBool,
+    terminals: Arc<Terminals>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -150,15 +152,18 @@ impl Sessions {
         agents: BTreeMap<String, Vec<String>>,
         holds: Arc<watch::Sender<usize>>,
     ) -> Arc<Self> {
+        let store = Arc::new(Mutex::new(store));
+        let events = broadcast::Sender::new(EVENT_BACKLOG);
         Arc::new(Self {
-            store: Arc::new(Mutex::new(store)),
+            terminals: Terminals::new(Arc::clone(&store), events.clone()),
+            store,
             state_path,
             copies_dir,
             snapshots: Arc::new(snapshots),
             transcripts_dir,
             agents,
             live: Mutex::new(HashMap::new()),
-            events: broadcast::Sender::new(EVENT_BACKLOG),
+            events,
             holds,
             closing: AtomicBool::new(false),
         })
@@ -230,6 +235,7 @@ impl Sessions {
         DaemonMessage::State {
             agents: self.agents.keys().cloned().collect(),
             sessions,
+            terminals: self.terminals.list(),
         }
     }
 
@@ -804,6 +810,7 @@ impl Sessions {
         if let Some(preview) = live.preview {
             self.stop_tree(&preview).await;
         }
+        self.terminals.close_session(session).await;
         let removed = self.remove_copy(session).await;
         let _ = self.events.send(DaemonMessage::SessionEnded {
             session: session.to_owned(),
@@ -827,6 +834,32 @@ impl Sessions {
         for tree in trees {
             self.stop_tree(&tree).await;
         }
+        self.terminals.shutdown().await;
+    }
+
+    /// The daemon's terminals, for requests that need no session.
+    pub fn terminals(&self) -> &Arc<Terminals> {
+        &self.terminals
+    }
+
+    /// Opens a terminal in a session's copy.
+    pub async fn open_terminal(
+        &self,
+        request: u32,
+        session: &str,
+        cols: u16,
+        rows: u16,
+    ) -> Result<(), String> {
+        if self.closing.load(Ordering::SeqCst) {
+            return Err("the daemon is stopping".to_owned());
+        }
+        let copy = lock(&self.live)
+            .get(session)
+            .map(|live| live.copy.clone())
+            .ok_or_else(|| format!("no session {session}"))?;
+        self.terminals
+            .open(request, session, &copy, cols, rows)
+            .await
     }
 
     /// Runs the project in a session's copy. Preparing it, which may install dependencies, runs on
