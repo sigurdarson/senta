@@ -14,6 +14,7 @@ import {
   BrowserWindow,
   dialog,
   ipcMain,
+  shell,
   net,
   protocol,
   session,
@@ -23,7 +24,12 @@ import {
   type ClientMessage,
   type DaemonReady,
 } from "@senta/protocol";
-import { CHANNELS, isConnectionStatus, isPageError } from "./bridge.ts";
+import {
+  CHANNELS,
+  isConnectionStatus,
+  isPageError,
+  isPreviewUrl,
+} from "./bridge.ts";
 import { describeError, startErrorReporting } from "./error-reporting.ts";
 import { executableName } from "./platform.ts";
 
@@ -208,6 +214,12 @@ function lockDown(window: BrowserWindow): void {
   window.webContents.on("will-navigate", (event) => {
     event.preventDefault();
   });
+  // A preview's frame may move between its own pages, and nowhere else (decision 0050).
+  window.webContents.on("will-frame-navigate", (event) => {
+    if (!event.isMainFrame && !isPreviewUrl(event.url)) {
+      event.preventDefault();
+    }
+  });
   // Electron grants every permission request unless told otherwise. Nothing is needed yet.
   session.defaultSession.setPermissionRequestHandler(
     (_contents, _permission, callback) => {
@@ -372,6 +384,12 @@ async function main(): Promise<void> {
     },
   });
   lockDown(window);
+  // The page may open a preview in the browser, and nothing else.
+  ipcMain.on(CHANNELS.preview, (_event, url: unknown) => {
+    if (typeof url === "string" && isPreviewUrl(url)) {
+      void shell.openExternal(url);
+    }
+  });
   // The only file system access the page gets: a folder the person chose themselves.
   ipcMain.handle(CHANNELS.folder, async () => {
     const chosen = await dialog.showOpenDialog(window, {
