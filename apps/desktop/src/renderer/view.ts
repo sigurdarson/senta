@@ -3,6 +3,7 @@
 
 import type {
   DaemonMessage,
+  FileChange,
   Session,
   TranscriptEntry,
   TurnOutcome,
@@ -31,6 +32,17 @@ export interface View {
   >;
   /** How each session's latest turn ended. */
   readonly outcomes: Readonly<Record<string, TurnOutcome>>;
+  /** The changes this page last asked for, per session, and between which snapshots. */
+  readonly changes: Readonly<
+    Record<
+      string,
+      {
+        readonly from: string;
+        readonly to: string;
+        readonly files: readonly FileChange[];
+      }
+    >
+  >;
 }
 
 /** How many problems are kept for showing; older ones are dropped. */
@@ -43,6 +55,7 @@ export const initial: View = {
   problems: [],
   transcripts: {},
   outcomes: {},
+  changes: {},
 };
 
 /** The view with entries placed in a session's transcript, keeping any already there. */
@@ -117,6 +130,7 @@ export function apply(view: View, message: DaemonMessage): View {
         sessions: view.sessions.filter((s) => s.id !== message.session),
         transcripts: without(view.transcripts, message.session),
         outcomes: without(view.outcomes, message.session),
+        changes: without(view.changes, message.session),
       };
     case "snapshot":
       return update(view, message.session, (session) => ({
@@ -157,6 +171,18 @@ export function apply(view: View, message: DaemonMessage): View {
           ...view.problems,
           { request: message.request, reason: message.reason },
         ].slice(-PROBLEMS_KEPT),
+      };
+    case "changes":
+      return {
+        ...view,
+        changes: {
+          ...view.changes,
+          [message.session]: {
+            from: message.from,
+            to: message.to,
+            files: message.files,
+          },
+        },
       };
     case "restored":
       return view;

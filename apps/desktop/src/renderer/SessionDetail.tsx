@@ -4,7 +4,9 @@ import { useEffect, useState, type SubmitEvent } from "react";
 import type { Session, TranscriptEntry, TurnOutcome } from "@senta/protocol";
 import { isPreviewUrl, type Bridge } from "../bridge.ts";
 import { blocks, type Block } from "./blocks.ts";
+import { Changes } from "./Changes.tsx";
 import type { Client } from "./client.ts";
+import type { View } from "./view.ts";
 
 export function SessionDetail({
   client,
@@ -12,12 +14,14 @@ export function SessionDetail({
   session,
   transcript,
   outcome,
+  changes,
 }: {
   client: Client;
   api: Bridge;
   session: Session;
   transcript: readonly (TranscriptEntry | undefined)[] | undefined;
   outcome: TurnOutcome | undefined;
+  changes: View["changes"][string] | undefined;
 }) {
   const id = session.id;
   const known = transcript !== undefined;
@@ -34,6 +38,7 @@ export function SessionDetail({
       <Ending outcome={session.busy ? undefined : outcome} />
       <Prompt client={client} session={session} />
       <PreviewControl client={client} api={api} session={session} />
+      <Changes client={client} session={session} shown={changes} />
       <Snapshots client={client} session={session} />
     </section>
   );

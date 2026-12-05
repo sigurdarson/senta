@@ -222,6 +222,12 @@ impl Transcript {
         self.write(out)
     }
 
+    /// Text from the session shown outside its transcript, such as its changes, redacted the same
+    /// way.
+    pub fn redact(&self, text: &str) -> String {
+        redact(text, &self.secrets)
+    }
+
     /// A turn's outcome, redacted, since a failure can carry an agent's own words.
     pub fn outcome(&self, outcome: TurnOutcome) -> TurnOutcome {
         match outcome {

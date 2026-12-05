@@ -205,3 +205,45 @@ textarea {
   border-radius: 4px;
   background: white;
 }
+
+.changes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.kind {
+  display: inline-block;
+  min-width: 72px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.8;
+}
+
+.patch {
+  margin: 4px 0 12px;
+  padding: 8px;
+  max-height: 40vh;
+  overflow: auto;
+  font-size: 12px;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  border-radius: 4px;
+}
+
+.patch .added {
+  color: #2e7d32;
+}
+
+.patch .removed {
+  color: #c62828;
+}
+
+.patch .hunk {
+  opacity: 0.6;
+}
+
+.counts {
+  opacity: 0.7;
+  margin-left: 8px;
+}

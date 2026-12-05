@@ -1,8 +1,8 @@
 //! The JSON on the wire is the contract with every client. These tests pin it.
 
 use protocol::{
-    ClientMessage, DaemonMessage, PROTOCOL_VERSION, Preview, RejectReason, Session, Snapshot,
-    Token, ToolStatus, TranscriptEntry, TurnOutcome,
+    ChangeKind, ClientMessage, DaemonMessage, FileChange, PROTOCOL_VERSION, Preview, RejectReason,
+    Session, Snapshot, Token, ToolStatus, TranscriptEntry, TurnOutcome,
 };
 use serde_json::{Value, json};
 
@@ -94,6 +94,31 @@ fn session_events() -> Result<(), serde_json::Error> {
             },
         },
         &json!({ "type": "turnEnded", "session": "abc", "outcome": { "type": "failed", "reason": "gone" } }),
+    )
+}
+
+#[test]
+fn changes() -> Result<(), serde_json::Error> {
+    round_trip(
+        &DaemonMessage::Changes {
+            request: 4,
+            session: "abc".into(),
+            from: "c0".into(),
+            to: "c1".into(),
+            files: vec![FileChange {
+                path: "b.txt".into(),
+                old_path: Some("a.txt".into()),
+                kind: ChangeKind::Renamed,
+                additions: 1,
+                deletions: 0,
+                binary: false,
+                patch: "+x".into(),
+                truncated: false,
+            }],
+        },
+        &json!({ "type": "changes", "request": 4, "session": "abc", "from": "c0", "to": "c1",
+            "files": [{ "path": "b.txt", "oldPath": "a.txt", "kind": "renamed", "additions": 1,
+            "deletions": 0, "binary": false, "patch": "+x", "truncated": false }] }),
     )
 }
 

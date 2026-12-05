@@ -430,6 +430,47 @@ await test(
       ["turn 3"],
     );
     assert.ok(existsSync(join(copy, "senta-round-trip.txt")));
+
+    // What changed is listed file by file, with the session's secrets redacted.
+    const leak = await turn(32, `write leak.txt key ${SECRET}`);
+    const latest = leak.snapshots[0];
+    const first = session.snapshots[0];
+    assert.ok(latest !== undefined && first !== undefined);
+    send(socket, {
+      type: "changes",
+      request: 33,
+      session: id,
+      from: first.id,
+      to: latest.id,
+    });
+    // The fake agent's own process-id file is a change too; it is not what this checks.
+    const files = (
+      await until("changes", (m) => m.request === 33)
+    ).message.files.filter((file) => file.path !== "fake-agent.pid");
+    assert.deepEqual(
+      files.map((file) => [file.path, file.kind, file.additions]),
+      [
+        ["leak.txt", "added", 1],
+        ["senta-round-trip.txt", "added", 1],
+      ],
+    );
+    assert.match(files[1]?.patch ?? "", /\+inside/);
+    assert.match(files[0]?.patch ?? "", /\[redacted\]/);
+    assert.ok(
+      !JSON.stringify(files).includes(SECRET),
+      "no secret in what is shown",
+    );
+    send(socket, {
+      type: "changes",
+      request: 34,
+      session: id,
+      from: "nope",
+      to: latest.id,
+    });
+    assert.match(
+      (await until("failed", (m) => m.request === 34)).message.reason,
+      /no snapshot/,
+    );
     const outside = await turn(5, "write ../senta-round-trip.txt outside");
     assert.ok(
       outside.entries.some(
