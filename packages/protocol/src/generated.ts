@@ -27,6 +27,11 @@ active: boolean,
  */
 forkedFrom: string | null, 
 /**
+ * What it is about, in a few words: the agent's own title for it, or the start of its first
+ * prompt until the agent gives one. Redacted.
+ */
+title: string | null, 
+/**
  * Whether the project runs in its copy, to be seen (decision 0049).
  */
 preview: Preview, 

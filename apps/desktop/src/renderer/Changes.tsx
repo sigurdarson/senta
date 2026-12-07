@@ -61,7 +61,6 @@ export function Changes({
 
   return (
     <section aria-label="Changes">
-      <h2>Changes</h2>
       {from !== undefined && to !== undefined && (
         <p className="row detail">
           From {pick(from, setFrom)} to {pick(to, setTo)}

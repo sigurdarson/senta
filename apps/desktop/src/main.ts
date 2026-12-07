@@ -14,6 +14,7 @@ import {
   BrowserWindow,
   dialog,
   ipcMain,
+  nativeTheme,
   shell,
   net,
   protocol,
@@ -32,7 +33,7 @@ import {
   isPullRequestUrl,
 } from "./bridge.ts";
 import { describeError, startErrorReporting } from "./error-reporting.ts";
-import { executableName } from "./platform.ts";
+import { executableName, windowFrame } from "./platform.ts";
 
 const SCHEME = "app";
 const SMOKE_TEST = process.argv.includes("--smoke-test");
@@ -373,9 +374,15 @@ async function main(): Promise<void> {
     });
   }
 
+  const frame = windowFrame();
   const window = new BrowserWindow({
-    width: 960,
-    height: 640,
+    width: 1280,
+    height: 800,
+    minWidth: 900,
+    minHeight: 560,
+    // The page's paper, light or dark as the system is, so the window never flashes the other.
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#080706" : "#f5f4f2",
+    ...frame.options,
     show: !SMOKE_TEST,
     webPreferences: {
       preload: join(appRoot, "dist", "preload.cjs"),
@@ -403,7 +410,10 @@ async function main(): Promise<void> {
     });
     return chosen.canceled ? undefined : chosen.filePaths[0];
   });
-  await window.loadURL(`${SCHEME}://renderer/index.html`);
+  // The page lays itself out for the frame it has: room for the traffic lights, or none.
+  await window.loadURL(
+    `${SCHEME}://renderer/index.html${frame.inset ? "?frame=inset" : ""}`,
+  );
   phase("page loaded");
 }
 
