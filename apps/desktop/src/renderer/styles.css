@@ -2,8 +2,9 @@
    warm accent for what is in progress and colour kept for meaning.
 
    Every size sits on an 8-point scale (decision 0056): spacing is 4, 8, 16, 24, 32 or 40 pixels,
-   bars are 40 high, rows 32, controls 32 or 24, and text uses five sizes on 16- and 20-pixel lines.
-   tools/design checks that no other size creeps in. */
+   bars are 40 high, and every action, menu item, input and switch is 28, on the 4-pixel half
+   step. Text uses five sizes on 16- and 20-pixel lines. tools/design checks that no other size
+   creeps in. */
 
 :root {
   color-scheme: dark;
@@ -40,9 +41,7 @@
 
   /* Sizes. */
   --bar: 40px;
-  --row: 32px;
-  --control: 32px;
-  --control-small: 24px;
+  --control: 28px;
   --sidebar: 272px;
   --panel: 384px;
   --reading: 760px;
@@ -119,7 +118,7 @@ textarea {
   color: inherit;
 }
 
-/* Controls are 32 high; small ones, inside lists and rows, are 24. */
+/* Actions, menu items, inputs and switches are all 28 high. */
 button {
   height: var(--control);
   padding: 0 var(--space-2);
@@ -154,7 +153,7 @@ button.danger {
 }
 
 button.compact {
-  height: var(--control-small);
+  height: var(--control);
   padding: 0 var(--space-1);
   border-radius: var(--radius-small);
   font-size: var(--text-meta);
@@ -220,7 +219,7 @@ textarea:focus {
   flex: none;
 }
 
-/* Icon buttons are square: 32 in bars, 24 inside rows. */
+/* Icon buttons are square, 28 a side, like every control. */
 .icon-button {
   display: inline-grid;
   place-items: center;
@@ -238,8 +237,6 @@ textarea:focus {
 }
 
 .icon-button.small {
-  width: var(--control-small);
-  height: var(--control-small);
   border-radius: var(--radius-small);
 }
 
@@ -333,7 +330,7 @@ textarea:focus {
   align-items: center;
   gap: var(--space-1);
   width: 100%;
-  height: var(--row);
+  height: var(--control);
   padding: 0 var(--space-1);
   background: none;
   border: none;
@@ -354,7 +351,7 @@ textarea:focus {
 }
 
 .heading {
-  height: var(--row);
+  height: var(--control);
   padding: var(--space-1) var(--space-1) 0;
   color: var(--dim);
   font-size: var(--text-meta);
@@ -368,7 +365,7 @@ textarea:focus {
   position: relative;
   display: flex;
   align-items: center;
-  height: var(--row);
+  height: var(--control);
 }
 
 .workspace-toggle {
@@ -377,7 +374,7 @@ textarea:focus {
   gap: var(--space-1);
   flex: 1;
   min-width: 0;
-  height: var(--row);
+  height: var(--control);
   padding: 0 var(--space-1);
   background: none;
   border: none;
@@ -419,8 +416,9 @@ textarea:focus {
   flex: none;
 }
 
-/* The branch line: a 2-pixel trunk centred under the workspace's tile, 16 pixels in, with each
-   worktree curving off it at the middle of its row. The last one ends the line. */
+/* The branch line: a 2-pixel trunk centred under the workspace's tile, 16 pixels in, from the
+   tile's bottom edge, with each worktree curving off it at the middle of its row. The last one ends
+   the line. */
 .worktrees {
   list-style: none;
   margin: 0 0 var(--space-1);
@@ -436,9 +434,9 @@ textarea:focus {
   content: "";
   position: absolute;
   left: calc(var(--space-2) - 1px);
-  top: calc(var(--space-1) * -1);
+  top: calc((var(--control) - var(--space-2)) / -2);
   width: var(--space-1);
-  height: calc(50% + var(--space-1) + 1px);
+  height: calc(50% + (var(--control) - var(--space-2)) / 2 + 1px);
   border-left: 2px solid var(--input);
   border-bottom: 2px solid var(--input);
   border-bottom-left-radius: var(--radius);
@@ -463,7 +461,7 @@ textarea:focus {
   align-items: center;
   gap: var(--space-1);
   width: 100%;
-  height: var(--row);
+  height: var(--control);
   padding: 0 var(--space-1);
   background: none;
   border: none;
@@ -601,7 +599,7 @@ textarea:focus {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  height: var(--control-small);
+  height: 100%;
   padding: 0 var(--space-half);
   background: none;
   border: none;
@@ -744,7 +742,7 @@ textarea:focus {
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  min-height: var(--control-small);
+  min-height: var(--control);
   color: var(--dim);
   font-size: var(--text-meta);
   line-height: var(--line-tight);
@@ -752,7 +750,7 @@ textarea:focus {
 
 .quiet-line {
   width: fit-content;
-  height: var(--control-small);
+  height: var(--control);
   padding: 0;
   background: none;
   border: none;
@@ -883,13 +881,13 @@ textarea:focus {
 }
 
 .chip {
-  height: var(--control-small);
+  height: var(--control);
   padding: 0 var(--space-1);
   border-radius: var(--radius-small);
   background: var(--raised);
   color: var(--muted);
   font-size: var(--text-meta);
-  line-height: var(--control-small);
+  line-height: var(--control);
 }
 
 .round {
@@ -1000,7 +998,7 @@ textarea:focus {
 }
 
 .next-step button {
-  height: var(--control-small);
+  height: var(--control);
   padding: 0 var(--space-1);
   border-radius: var(--radius-small);
   color: var(--foreground);
@@ -1041,7 +1039,7 @@ textarea:focus {
   display: block;
   width: 100%;
   height: auto;
-  min-height: var(--row);
+  min-height: var(--control);
   padding: var(--space-half) var(--space-1);
   background: none;
   border: none;
@@ -1107,7 +1105,7 @@ textarea:focus {
 }
 
 .snapshots li .row button {
-  height: var(--control-small);
+  height: var(--control);
   padding: 0 var(--space-1);
   border-radius: var(--radius-small);
   font-size: var(--text-meta);

@@ -38,7 +38,12 @@ export function offScale(css: string): string[] {
         if (line && value % 4 !== 0) {
           problems.push(`${place} (a line off the 4-pixel grid)`);
         }
-        if (!type && !line && value !== 4 && value % 8 !== 0) {
+        // Controls sit on the half step too, at 28: tight enough beside 13-pixel text.
+        const control = code.includes("--control");
+        if (control && value % 4 !== 0) {
+          problems.push(`${place} (a control off the 4-pixel grid)`);
+        }
+        if (!type && !line && !control && value !== 4 && value % 8 !== 0) {
           problems.push(`${place} (not a multiple of 8)`);
         }
       } else if (value !== 1 && value !== 2) {
