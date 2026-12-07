@@ -13,10 +13,11 @@ export function App({ client, api }: { client: Client; api: Bridge }) {
   const view = useSyncExternalStore(client.subscribe, client.getSnapshot);
   // What is shown is the page's own concern, not state worth keeping (decision 0001).
   const [selected, setSelected] = useState<string | undefined>(undefined);
-  const [starting, setStarting] = useState(false);
+  // Starting a session: false, or the project to start it in, or "" for any.
+  const [starting, setStarting] = useState<string | false>(false);
   const current = view.sessions.find((session) => session.id === selected);
-  const startNew = (): void => {
-    setStarting(true);
+  const startNew = (project?: string): void => {
+    setStarting(project ?? "");
   };
   return (
     <div className="window">
@@ -28,7 +29,12 @@ export function App({ client, api }: { client: Client; api: Bridge }) {
         onNew={startNew}
       />
       {current === undefined ? (
-        <Welcome connection={view.connection} onNew={startNew} />
+        <Welcome
+          connection={view.connection}
+          onNew={() => {
+            startNew();
+          }}
+        />
       ) : (
         <>
           <SessionDetail
@@ -51,11 +57,12 @@ export function App({ client, api }: { client: Client; api: Bridge }) {
           />
         </>
       )}
-      {starting && (
+      {starting !== false && (
         <NewSession
           client={client}
           api={api}
           agents={view.agents}
+          project={starting}
           onClose={() => {
             setStarting(false);
           }}
@@ -110,14 +117,16 @@ function NewSession({
   client,
   api,
   agents,
+  project: initial,
   onClose,
 }: {
   client: Client;
   api: Bridge;
   agents: readonly string[];
+  project: string;
   onClose: () => void;
 }) {
-  const [project, setProject] = useState("");
+  const [project, setProject] = useState(initial);
   const [base, setBase] = useState("HEAD");
   const [agent, setAgent] = useState(agents[0] ?? "");
   const chosenAgent = agents.includes(agent) ? agent : (agents[0] ?? "");

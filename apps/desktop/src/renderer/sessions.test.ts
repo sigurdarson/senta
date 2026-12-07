@@ -17,6 +17,7 @@ function session(changes: Partial<Session> = {}): Session {
     busy: false,
     active: true,
     forkedFrom: null,
+    title: null,
     preview: { type: "stopped" },
     snapshots: [{ id: "s0", label: "start", kept: null, promoted: null }],
     ...changes,
@@ -38,8 +39,17 @@ await test("a session's state puts a running turn first, then a failed preview",
   );
 });
 
-await test("a session is named by its newest kept point, else its agent and id", () => {
-  assert.equal(sessionLabel(session()), "claude · a1b2c3");
+await test("a session is named by what it is about, else its newest kept point", () => {
+  assert.equal(sessionLabel(session()), "New session");
+  assert.equal(
+    sessionLabel(
+      session({
+        title: "Fix the header",
+        snapshots: [{ id: "s0", label: "start", kept: "kept", promoted: null }],
+      }),
+    ),
+    "Fix the header",
+  );
   assert.equal(
     sessionLabel(
       session({

@@ -9,6 +9,9 @@
 //!   check that it is stopped rather than left to exit on its own.
 //! - `whoami` says which session the prompt was for, and how many texts the prompt held.
 //!
+//! After its first prompt it names the session, as agents that title their sessions do: "Fake work:"
+//! and the prompt's first word.
+//!
 //! It can resume a session by id, unless `SENTA_FAKE_AGENT_NO_RESUME` is set in its environment. With
 //! `SENTA_FAKE_AGENT_LOAD_ONLY` set it cannot resume but can load a session, replaying a message
 //! saying so as loading agents replay their history. Tests use these to see what a daemon does with
@@ -27,9 +30,9 @@ use agents::acp::{
     ContentChunk, InitializeResponse, LoadSessionResponse, NewSessionResponse, PermissionOption,
     PermissionOptionKind, PromptRequest, PromptResponse, RequestId, RequestPermissionOutcome,
     RequestPermissionRequest, RequestPermissionResponse, ResumeSessionResponse,
-    SessionCapabilities, SessionId, SessionNotification, SessionResumeCapabilities, SessionUpdate,
-    StopReason, TextContent, ToolCall, ToolCallLocation, ToolCallStatus, ToolCallUpdate,
-    ToolCallUpdateFields, ToolKind,
+    SessionCapabilities, SessionId, SessionInfoUpdate, SessionNotification,
+    SessionResumeCapabilities, SessionUpdate, StopReason, TextContent, ToolCall, ToolCallLocation,
+    ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
 };
 use serde_json::{Map, Value, json};
 
@@ -45,6 +48,7 @@ fn main() {
         sessions: 0,
         waiting: None,
         linger: false,
+        titled: false,
         next_id: 0,
     };
     agent.run();
@@ -63,6 +67,8 @@ struct Agent<L> {
     waiting: Option<RequestId>,
     /// Whether to keep running once input ends.
     linger: bool,
+    /// Whether it has named the session yet.
+    titled: bool,
     next_id: i64,
 }
 
@@ -183,6 +189,16 @@ impl<L: Iterator<Item = std::io::Result<String>>> Agent<L> {
             })
             .unwrap_or_default();
         let session = &prompt.session_id;
+        if !self.titled {
+            self.titled = true;
+            let first = text.split_whitespace().next().unwrap_or("nothing");
+            update(
+                session,
+                SessionUpdate::SessionInfoUpdate(
+                    SessionInfoUpdate::new().title(format!("Fake work: {first}")),
+                ),
+            );
+        }
         let (command, rest) = text.split_once(' ').unwrap_or((text.as_str(), ""));
         let stop = match command {
             "say" => {

@@ -21,10 +21,16 @@ export function baseName(path: string): string {
   return parts.at(-1) ?? path;
 }
 
-/** How a session is named in lists: its newest kept point, or its agent and a short id. */
+/**
+ * How a session is named in lists: what it is about, as the agent named it or as its first prompt
+ * began; otherwise its newest kept point; otherwise as new.
+ */
 export function sessionLabel(session: Session): string {
+  if (session.title !== null) {
+    return session.title;
+  }
   const kept = [...session.snapshots].reverse().find((s) => s.kept !== null);
-  return kept?.kept ?? `${session.agent} · ${session.id.slice(0, 6)}`;
+  return kept?.kept ?? "New session";
 }
 
 /** Strong colours for project tiles, picked from the project's path so each keeps its own. */

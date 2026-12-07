@@ -2,7 +2,7 @@
 // conversation or a terminal, and a status row (decision 0055). The preview, changes and snapshots
 // are in the right panel, whose parts are here too.
 
-import { useEffect, useRef, useState, type SubmitEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   Session,
   TerminalInfo,
@@ -11,7 +11,8 @@ import type {
 } from "@senta/protocol";
 import { TerminalView } from "./TerminalView.tsx";
 import { isPreviewUrl, type Bridge } from "../bridge.ts";
-import { blocks, type Block } from "./blocks.ts";
+import { blocks } from "./blocks.ts";
+import { Conversation } from "./Conversation.tsx";
 import type { Client } from "./client.ts";
 import { baseName, sessionLabel, sessionState } from "./sessions.ts";
 
@@ -111,11 +112,12 @@ export function SessionDetail({
       </nav>
       <div className="body">
         {shown === undefined ? (
-          <>
-            <Transcript blocks={blocks(transcript ?? [])} />
-            <Ending outcome={session.busy ? undefined : outcome} />
-            <Prompt client={client} session={session} />
-          </>
+          <Conversation
+            client={client}
+            session={session}
+            blocks={blocks(transcript ?? [])}
+            outcome={outcome}
+          />
         ) : (
           <TerminalView key={shown.id} client={client} terminal={shown.id} />
         )}
@@ -235,109 +237,6 @@ function StatusRow({
             : ""}
       </span>
     </footer>
-  );
-}
-
-function Transcript({ blocks: shown }: { blocks: Block[] }) {
-  if (shown.length === 0) {
-    return <p className="empty">Nothing yet. Send a prompt to begin.</p>;
-  }
-  return (
-    <ol className="transcript">
-      {shown.map((block, index) => (
-        <li key={index} className={block.kind}>
-          {describe(block)}
-        </li>
-      ))}
-    </ol>
-  );
-}
-
-function describe(block: Block): string {
-  switch (block.kind) {
-    case "prompt":
-    case "reply":
-    case "thought":
-      return block.text;
-    case "tool": {
-      const answer =
-        block.allowed === undefined
-          ? ""
-          : block.allowed
-            ? ", allowed"
-            : ", denied";
-      return `${block.title} — ${block.status}${answer}`;
-    }
-    case "permission":
-      return `${block.allowed ? "Allowed" : "Denied"}: ${block.title}`;
-  }
-}
-
-function Ending({ outcome }: { outcome: TurnOutcome | undefined }) {
-  switch (outcome?.type) {
-    case undefined:
-    case "completed":
-      return null;
-    case "cancelled":
-      return <p className="ending">The turn was cancelled.</p>;
-    case "refused":
-      return <p className="ending">The agent declined to continue.</p>;
-    case "limit":
-      return <p className="ending">The agent reached a limit.</p>;
-    case "failed":
-      return <p className="ending failed">The turn failed: {outcome.reason}</p>;
-  }
-}
-
-function Prompt({ client, session }: { client: Client; session: Session }) {
-  const [text, setText] = useState("");
-
-  function send(event: SubmitEvent<HTMLFormElement>): void {
-    event.preventDefault();
-    client.send((request) => ({
-      type: "prompt",
-      request,
-      session: session.id,
-      text,
-    }));
-    setText("");
-  }
-
-  return (
-    <form className="prompt-form" onSubmit={send}>
-      <textarea
-        value={text}
-        onChange={(event) => {
-          setText(event.target.value);
-        }}
-        placeholder={
-          session.active
-            ? "Tell the agent what to do"
-            : "Tell the agent what to do. It starts again with this prompt."
-        }
-        rows={3}
-        aria-label="Prompt"
-      />
-      <span className="row">
-        <button type="submit" disabled={session.busy || text.trim() === ""}>
-          Send
-        </button>
-        {session.busy && (
-          <button
-            type="button"
-            onClick={() => {
-              client.send((request) => ({
-                type: "cancel",
-                request,
-                session: session.id,
-              }));
-            }}
-          >
-            Stop this turn
-          </button>
-        )}
-      </span>
-    </form>
   );
 }
 
