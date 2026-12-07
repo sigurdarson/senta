@@ -1,12 +1,16 @@
-// Stroke icons on a 24-pixel grid, drawn in the current text colour.
+// Stroke icons on a 24-pixel grid, drawn in the current text colour, at one of two sizes on the
+// 8-point scale (decision 0056): 16, or 12 inside small rows.
+
+/** The sizes an icon may have. */
+export type IconSize = 12 | 16;
 
 import type { ReactNode } from "react";
 
 function Icon({
-  size = 15,
+  size = 16,
   children,
 }: {
-  size?: number | undefined;
+  size?: IconSize | undefined;
   children: ReactNode;
 }) {
   return (
@@ -27,7 +31,7 @@ function Icon({
   );
 }
 
-export function BranchIcon({ size }: { size?: number | undefined }) {
+export function BranchIcon({ size }: { size?: IconSize | undefined }) {
   return (
     <Icon size={size}>
       <circle cx="6" cy="5" r="2" />
@@ -39,7 +43,7 @@ export function BranchIcon({ size }: { size?: number | undefined }) {
   );
 }
 
-export function PlusIcon({ size }: { size?: number | undefined }) {
+export function PlusIcon({ size }: { size?: IconSize | undefined }) {
   return (
     <Icon size={size}>
       <path d="M12 5v14M5 12h14" />
@@ -52,7 +56,7 @@ export function ChevronIcon({
   size,
 }: {
   open: boolean;
-  size?: number | undefined;
+  size?: IconSize | undefined;
 }) {
   return (
     <Icon size={size}>
@@ -61,7 +65,7 @@ export function ChevronIcon({
   );
 }
 
-export function ThinkingIcon({ size }: { size?: number | undefined }) {
+export function ThinkingIcon({ size }: { size?: IconSize | undefined }) {
   return (
     <Icon size={size}>
       <circle cx="12" cy="12" r="8" />
@@ -70,7 +74,7 @@ export function ThinkingIcon({ size }: { size?: number | undefined }) {
   );
 }
 
-export function ToolIcon({ size }: { size?: number | undefined }) {
+export function ToolIcon({ size }: { size?: IconSize | undefined }) {
   return (
     <Icon size={size}>
       <path d="M4 17l6-6-6-6" />
@@ -79,7 +83,7 @@ export function ToolIcon({ size }: { size?: number | undefined }) {
   );
 }
 
-export function CheckIcon({ size }: { size?: number | undefined }) {
+export function CheckIcon({ size }: { size?: IconSize | undefined }) {
   return (
     <Icon size={size}>
       <path d="M5 12.5l4.5 4.5L19 7.5" />
@@ -87,7 +91,7 @@ export function CheckIcon({ size }: { size?: number | undefined }) {
   );
 }
 
-export function CrossIcon({ size }: { size?: number | undefined }) {
+export function CrossIcon({ size }: { size?: IconSize | undefined }) {
   return (
     <Icon size={size}>
       <path d="M6 6l12 12M18 6L6 18" />
@@ -95,7 +99,7 @@ export function CrossIcon({ size }: { size?: number | undefined }) {
   );
 }
 
-export function ArrowUpIcon({ size }: { size?: number | undefined }) {
+export function ArrowUpIcon({ size }: { size?: IconSize | undefined }) {
   return (
     <Icon size={size}>
       <path d="M12 19V5M6 11l6-6 6 6" />
@@ -103,12 +107,12 @@ export function ArrowUpIcon({ size }: { size?: number | undefined }) {
   );
 }
 
-export function StopIcon({ size }: { size?: number | undefined }) {
+export function StopIcon({ size }: { size?: IconSize | undefined }) {
   return (
     <svg
       className="icon"
-      width={size ?? 15}
-      height={size ?? 15}
+      width={size ?? 16}
+      height={size ?? 16}
       viewBox="0 0 24 24"
       aria-hidden="true"
     >

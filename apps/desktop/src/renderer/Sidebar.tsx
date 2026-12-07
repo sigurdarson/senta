@@ -117,7 +117,7 @@ export function Sidebar({
                       onNew(project);
                     }}
                   >
-                    <PlusIcon size={13} />
+                    <PlusIcon size={12} />
                   </button>
                   <button
                     className="icon-button small"
@@ -134,7 +134,7 @@ export function Sidebar({
                       });
                     }}
                   >
-                    <ChevronIcon open={open} size={13} />
+                    <ChevronIcon open={open} size={12} />
                   </button>
                 </span>
               </div>
@@ -154,7 +154,7 @@ export function Sidebar({
                           onSelect(session.id);
                         }}
                       >
-                        <BranchIcon size={13} />
+                        <BranchIcon size={12} />
                         <span className="label">{sessionLabel(session)}</span>
                         <span
                           className={`dot ${sessionState(session)}`}

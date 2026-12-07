@@ -164,7 +164,7 @@ function ToolLine({
   if (tool.kind === "permission") {
     return (
       <p className={tool.allowed ? "tool-line" : "tool-line denied"}>
-        {tool.allowed ? <CheckIcon size={13} /> : <CrossIcon size={13} />}
+        {tool.allowed ? <CheckIcon size={12} /> : <CrossIcon size={12} />}
         <span>
           {tool.allowed ? "Allowed" : "Denied"}: {tool.title}
         </span>
@@ -176,9 +176,9 @@ function ToolLine({
   return (
     <p className={failed ? "tool-line denied" : "tool-line"}>
       {failed ? (
-        <CrossIcon size={13} />
+        <CrossIcon size={12} />
       ) : done ? (
-        <CheckIcon size={13} />
+        <CheckIcon size={12} />
       ) : (
         <span className="spinner" />
       )}
@@ -221,7 +221,7 @@ function Tools({
           setOpen((was) => !was);
         }}
       >
-        <ToolIcon size={13} />
+        <ToolIcon size={12} />
         <span className={live && running ? "shimmer" : ""}>
           {live && running ? "Working" : "Used"} {tools.length} tools
           {failed > 0 && `, ${String(failed)} refused or failed`}
@@ -255,6 +255,9 @@ function Ending({ outcome }: { outcome: TurnOutcome | undefined }) {
   }
 }
 
+/** How tall the composer's field grows before it scrolls: six bars, as styles.css says. */
+const COMPOSER_MAX = 240;
+
 /** Where the person writes. Enter sends; Shift and Enter starts a new line. */
 function Composer({ client, session }: { client: Client; session: Session }) {
   const [text, setText] = useState("");
@@ -264,7 +267,7 @@ function Composer({ client, session }: { client: Client; session: Session }) {
     const element = field.current;
     if (element !== null) {
       element.style.height = "auto";
-      element.style.height = `${String(Math.min(element.scrollHeight, 220))}px`;
+      element.style.height = `${String(Math.min(element.scrollHeight, COMPOSER_MAX))}px`;
     }
   }, [text]);
   const send = (): void => {
