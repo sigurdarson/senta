@@ -14,6 +14,7 @@ import {
   BrowserWindow,
   dialog,
   ipcMain,
+  nativeTheme,
   shell,
   net,
   protocol,
@@ -379,7 +380,8 @@ async function main(): Promise<void> {
     height: 800,
     minWidth: 900,
     minHeight: 560,
-    backgroundColor: "#141414",
+    // The page's paper, light or dark as the system is, so the window never flashes the other.
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#080706" : "#f5f4f2",
     ...frame.options,
     show: !SMOKE_TEST,
     webPreferences: {

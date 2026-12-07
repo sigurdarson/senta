@@ -1,5 +1,5 @@
-/* The window's look (decision 0055): near-black and calm, after the person's Ember layout, with one
-   warm accent for what is in progress and colour kept for meaning.
+/* The window's look (decision 0055): calm paper and ink, light or dark as the system is, after the
+   person's Ember layout, with one warm accent for what is in progress and colour kept for meaning.
 
    Every size sits on an 8-point scale (decision 0056): spacing is 4, 8, 16, 24, 32 or 40 pixels,
    bars are 40 high, and every action, menu item, input and switch is 28, on the 4-pixel half
@@ -7,29 +7,34 @@
    creeps in. */
 
 :root {
-  color-scheme: dark;
+  color-scheme: light dark;
 
-  /* Colour. */
-  --background: #121212;
-  --chrome: #141414;
-  --surface: #181818;
-  --popover: #1c1c1c;
-  --raised: #232323;
-  --hover: #1f1f1f;
-  --selected: #262626;
-  --border: #242424;
-  --input: #333333;
-  --foreground: #e6e6e6;
-  --muted: #a3a3a3;
-  --dim: #737373;
-  --accent: #e8a77a;
-  --solid: #ececec;
-  --on-solid: #141414;
-  --working: #e8a77a;
-  --blocked: #e8c17a;
-  --done: #7cc48a;
-  --idle: #5c5c5c;
-  --danger: #e5726f;
+  /* Colour, light (decision 0057). Paper is the page, surfaces sit on it, ink is text. Every other
+     colour is mixed from these, so the two themes stay in step. */
+  --paper: oklch(0.968 0.003 80);
+  --ink: oklch(0.325 0.006 67);
+  --ink-dim: oklch(0.56 0.007 70);
+  --surface: oklch(0.995 0.0015 80);
+  --surface-low: oklch(0.995 0.0015 80);
+
+  /* Meaning: warm for what is in progress, yellow for what needs attention, green for done, red
+     for what failed. */
+  --accent: oklch(0.62 0.12 50);
+  --working: var(--accent);
+  --blocked: oklch(0.66 0.13 80);
+  --done: oklch(0.56 0.12 150);
+  --danger: oklch(0.56 0.17 25);
+
+  /* Mixed from the above. */
+  --ink-faint: color-mix(in oklch, var(--ink-dim) 70%, var(--paper));
+  --rule: color-mix(in oklch, var(--ink) 10%, var(--paper));
+  --rule-strong: color-mix(in oklch, var(--ink) 18%, var(--paper));
+  --hover: color-mix(in oklch, var(--ink) 5%, transparent);
+  --selected: color-mix(in oklch, var(--ink) 9%, transparent);
+  --idle: var(--ink-faint);
+  --on-tile: oklch(0.99 0 0);
+  --preview-canvas: oklch(1 0 0);
+  --scrim: color-mix(in oklch, var(--paper) 40%, transparent);
 
   /* Spacing: half a step, then whole steps of 8. */
   --space-half: 4px;
@@ -64,8 +69,24 @@
   font-family: system-ui, sans-serif;
   font-size: var(--text-body);
   line-height: var(--line);
-  color: var(--foreground);
-  background: var(--chrome);
+  color: var(--ink);
+  background: var(--paper);
+}
+
+/* Colour, dark: the same names, so nothing below needs to know which theme it is in. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: oklch(0.13 0.003 65);
+    --ink: oklch(0.97 0.004 80);
+    --ink-dim: oklch(0.715 0.006 75);
+    --surface: oklch(0.26 0.004 65);
+    --surface-low: oklch(0.195 0.0035 65);
+    --accent: oklch(0.78 0.1 55);
+    --blocked: oklch(0.83 0.11 85);
+    --done: oklch(0.77 0.12 150);
+    --danger: oklch(0.71 0.14 25);
+    --scrim: color-mix(in oklch, black 50%, transparent);
+  }
 }
 
 * {
@@ -85,7 +106,7 @@ body {
 }
 
 .window > * + * {
-  border-left: 1px solid var(--border);
+  border-left: 1px solid var(--rule);
 }
 
 h1,
@@ -107,7 +128,7 @@ h1 {
 h2 {
   font-size: var(--text-meta);
   line-height: var(--line-tight);
-  color: var(--dim);
+  color: var(--ink-faint);
 }
 
 button,
@@ -122,8 +143,8 @@ textarea {
 button {
   height: var(--control);
   padding: 0 var(--space-2);
-  background: var(--raised);
-  border: 1px solid var(--input);
+  background: var(--surface);
+  border: 1px solid var(--rule-strong);
   border-radius: var(--radius);
   cursor: pointer;
   white-space: nowrap;
@@ -139,13 +160,13 @@ button:disabled {
 }
 
 button.solid {
-  background: var(--solid);
-  color: var(--on-solid);
-  border-color: var(--solid);
+  background: var(--ink);
+  color: var(--paper);
+  border-color: var(--ink);
 }
 
 button.solid:hover:not(:disabled) {
-  background: var(--foreground);
+  background: var(--ink);
 }
 
 button.danger {
@@ -163,15 +184,15 @@ input,
 select {
   height: var(--control);
   padding: 0 var(--space-1);
-  background: var(--surface);
-  border: 1px solid var(--input);
+  background: var(--surface-low);
+  border: 1px solid var(--rule-strong);
   border-radius: var(--radius);
 }
 
 textarea {
   padding: var(--space-1);
-  background: var(--surface);
-  border: 1px solid var(--input);
+  background: var(--surface-low);
+  border: 1px solid var(--rule-strong);
   border-radius: var(--radius);
   resize: vertical;
 }
@@ -204,11 +225,11 @@ textarea:focus {
 .dim,
 .detail,
 .empty {
-  color: var(--dim);
+  color: var(--ink-faint);
 }
 
 .muted {
-  color: var(--muted);
+  color: var(--ink-dim);
 }
 
 .failed {
@@ -228,12 +249,12 @@ textarea:focus {
   padding: 0;
   background: none;
   border: none;
-  color: var(--dim);
+  color: var(--ink-faint);
 }
 
 .icon-button:hover:not(:disabled) {
   background: var(--hover);
-  color: var(--foreground);
+  color: var(--ink);
 }
 
 .icon-button.small {
@@ -241,7 +262,7 @@ textarea:focus {
 }
 
 .icon-button.small:hover:not(:disabled) {
-  background: var(--input);
+  background: var(--rule-strong);
 }
 
 /* Status dots: a pulse only while an agent works; nothing else moves. */
@@ -282,13 +303,13 @@ textarea:focus {
   display: grid;
   grid-template-rows: calc(var(--bar) * 2) minmax(0, 1fr) var(--bar);
   min-height: 0;
-  background: var(--chrome);
+  background: var(--paper);
 }
 
 .side-top {
   display: grid;
   grid-template-rows: var(--bar) var(--bar);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--rule);
 }
 
 .side-title {
@@ -298,7 +319,7 @@ textarea:focus {
 }
 
 .wordmark {
-  color: var(--dim);
+  color: var(--ink-faint);
   font-weight: 600;
 }
 
@@ -342,7 +363,7 @@ textarea:focus {
 }
 
 .nav .icon {
-  color: var(--muted);
+  color: var(--ink-dim);
 }
 
 .side-list {
@@ -353,7 +374,7 @@ textarea:focus {
 .heading {
   height: var(--control);
   padding: var(--space-1) var(--space-1) 0;
-  color: var(--dim);
+  color: var(--ink-faint);
   font-size: var(--text-meta);
 }
 
@@ -398,7 +419,7 @@ textarea:focus {
 }
 
 .count {
-  color: var(--dim);
+  color: var(--ink-faint);
   font-size: var(--text-small);
   font-weight: 400;
 }
@@ -412,7 +433,7 @@ textarea:focus {
   font-size: var(--text-small);
   font-weight: 700;
   line-height: var(--space-2);
-  color: white;
+  color: var(--on-tile);
   flex: none;
 }
 
@@ -437,8 +458,8 @@ textarea:focus {
   top: calc((var(--control) - var(--space-2)) / -2);
   width: var(--space-1);
   height: calc(50% + (var(--control) - var(--space-2)) / 2 + 1px);
-  border-left: 2px solid var(--input);
-  border-bottom: 2px solid var(--input);
+  border-left: 2px solid var(--rule-strong);
+  border-bottom: 2px solid var(--rule-strong);
   border-bottom-left-radius: var(--radius);
 }
 
@@ -453,7 +474,7 @@ textarea:focus {
   left: calc(var(--space-2) - 1px);
   top: 50%;
   bottom: 0;
-  border-left: 2px solid var(--input);
+  border-left: 2px solid var(--rule-strong);
 }
 
 .worktree {
@@ -465,12 +486,12 @@ textarea:focus {
   padding: 0 var(--space-1);
   background: none;
   border: none;
-  color: var(--muted);
+  color: var(--ink-dim);
   text-align: left;
 }
 
 .worktree .icon {
-  color: var(--dim);
+  color: var(--ink-faint);
 }
 
 .worktree:hover {
@@ -479,7 +500,7 @@ textarea:focus {
 
 .worktree.chosen {
   background: var(--selected);
-  color: var(--foreground);
+  color: var(--ink);
   font-weight: 500;
 }
 
@@ -495,8 +516,8 @@ textarea:focus {
   align-items: center;
   gap: var(--space-1);
   padding: 0 var(--space-2);
-  border-top: 1px solid var(--border);
-  color: var(--dim);
+  border-top: 1px solid var(--rule);
+  color: var(--ink-faint);
   font-size: var(--text-meta);
 }
 
@@ -506,7 +527,7 @@ textarea:focus {
   grid-template-rows: var(--bar) var(--bar) minmax(0, 1fr) var(--bar);
   min-height: 0;
   min-width: 0;
-  background: var(--background);
+  background: var(--paper);
 }
 
 .welcome {
@@ -517,7 +538,7 @@ textarea:focus {
   justify-content: center;
   gap: var(--space-2);
   padding: 0 15%;
-  background: var(--background);
+  background: var(--paper);
 }
 
 .title-row {
@@ -526,7 +547,7 @@ textarea:focus {
   gap: var(--space-1);
   min-width: 0;
   padding: 0 var(--space-1) 0 var(--space-2);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--rule);
 }
 
 .title-main {
@@ -537,7 +558,7 @@ textarea:focus {
 }
 
 .title-dim {
-  color: var(--dim);
+  color: var(--ink-faint);
   white-space: nowrap;
 }
 
@@ -558,8 +579,8 @@ textarea:focus {
   gap: var(--space-1);
   width: calc(var(--space-5) * 6);
   padding: var(--space-1);
-  background: var(--popover);
-  border: 1px solid var(--input);
+  background: var(--surface);
+  border: 1px solid var(--rule-strong);
   border-radius: var(--radius);
 }
 
@@ -568,7 +589,7 @@ textarea:focus {
   align-items: center;
   gap: var(--space-half);
   padding: 0 var(--space-1);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--rule);
   overflow-x: auto;
 }
 
@@ -582,7 +603,7 @@ textarea:focus {
   border-radius: var(--radius);
   background: none;
   border: none;
-  color: var(--muted);
+  color: var(--ink-dim);
 }
 
 .tab:hover {
@@ -591,7 +612,7 @@ textarea:focus {
 
 .tab.chosen {
   background: var(--selected);
-  color: var(--foreground);
+  color: var(--ink);
 }
 
 .tab-label,
@@ -612,19 +633,22 @@ textarea:focus {
 }
 
 .tab-close {
-  color: var(--dim);
+  color: var(--ink-faint);
 }
 
 .glyph {
   font-family: var(--mono);
   font-size: var(--text-small);
-  color: var(--dim);
+  color: var(--ink-faint);
 }
 
 .body {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  /* Never wider than its column, so a terminal is sized to the column rather than the reverse. */
+  min-width: 0;
+  overflow: hidden;
 }
 
 /* The conversation, as a chat. */
@@ -663,7 +687,7 @@ textarea:focus {
 .bubble {
   max-width: 80%;
   padding: var(--space-1) var(--space-2);
-  background: var(--raised);
+  background: var(--surface);
   border-radius: var(--radius-large);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -690,15 +714,15 @@ textarea:focus {
   padding: 0 var(--space-half);
   font-family: var(--mono);
   font-size: var(--text-meta);
-  background: var(--raised);
+  background: var(--surface);
   border-radius: var(--radius-small);
 }
 
 .markdown .code-block {
   margin: 0;
   padding: var(--space-1) var(--space-2);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--surface-low);
+  border: 1px solid var(--rule);
   border-radius: var(--radius);
   overflow-x: auto;
   line-height: var(--line);
@@ -712,14 +736,14 @@ textarea:focus {
 .markdown blockquote {
   margin: 0;
   padding-left: var(--space-2);
-  border-left: 2px solid var(--input);
-  color: var(--muted);
+  border-left: 2px solid var(--rule-strong);
+  color: var(--ink-dim);
 }
 
 .markdown hr {
   width: 100%;
   border: none;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--rule);
 }
 
 .markdown .h {
@@ -743,7 +767,7 @@ textarea:focus {
   align-items: center;
   gap: var(--space-1);
   min-height: var(--control);
-  color: var(--dim);
+  color: var(--ink-faint);
   font-size: var(--text-meta);
   line-height: var(--line-tight);
 }
@@ -758,14 +782,14 @@ textarea:focus {
 
 .quiet-line:hover:not(:disabled) {
   background: none;
-  color: var(--muted);
+  color: var(--ink-dim);
 }
 
 .thought-text {
   margin: var(--space-1) 0 0 var(--space-3);
   padding-left: var(--space-2);
-  border-left: 2px solid var(--border);
-  color: var(--dim);
+  border-left: 2px solid var(--rule);
+  color: var(--ink-faint);
   white-space: pre-wrap;
 }
 
@@ -798,9 +822,9 @@ textarea:focus {
 .shimmer {
   background: linear-gradient(
     90deg,
-    var(--dim) 0%,
-    var(--foreground) 50%,
-    var(--dim) 100%
+    var(--ink-faint) 0%,
+    var(--ink) 50%,
+    var(--ink-faint) 100%
   );
   background-size: 200% 100%;
   background-clip: text;
@@ -820,7 +844,7 @@ textarea:focus {
 .spinner {
   width: var(--space-2);
   height: var(--space-2);
-  border: 2px solid var(--input);
+  border: 2px solid var(--rule-strong);
   border-top-color: var(--working);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
@@ -853,13 +877,13 @@ textarea:focus {
   max-width: var(--reading);
   margin: 0 auto;
   padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
-  background: var(--surface);
-  border: 1px solid var(--input);
+  background: var(--surface-low);
+  border: 1px solid var(--rule-strong);
   border-radius: var(--radius-large);
 }
 
 .composer:focus-within {
-  border-color: var(--dim);
+  border-color: var(--ink-faint);
 }
 
 .composer textarea {
@@ -884,8 +908,8 @@ textarea:focus {
   height: var(--control);
   padding: 0 var(--space-1);
   border-radius: var(--radius-small);
-  background: var(--raised);
-  color: var(--muted);
+  background: var(--surface);
+  color: var(--ink-dim);
   font-size: var(--text-meta);
   line-height: var(--control);
 }
@@ -903,7 +927,13 @@ textarea:focus {
   flex: 1;
   min-height: 0;
   padding: var(--space-1);
-  background: var(--background);
+  background: var(--paper);
+}
+
+/* xterm.js paints its scroll area black by default; here it takes the page's paper, in either theme. */
+.terminal .xterm,
+.terminal .xterm-viewport {
+  background-color: var(--paper);
 }
 
 .status-row {
@@ -911,8 +941,8 @@ textarea:focus {
   align-items: center;
   gap: var(--space-1);
   padding: 0 var(--space-2);
-  border-top: 1px solid var(--border);
-  color: var(--muted);
+  border-top: 1px solid var(--rule);
+  color: var(--ink-dim);
   font-size: var(--text-meta);
   white-space: nowrap;
   overflow: hidden;
@@ -927,7 +957,7 @@ textarea:focus {
 }
 
 .sep {
-  color: var(--dim);
+  color: var(--ink-faint);
 }
 
 /* Right column: tabs, the next-step bar, the panel. */
@@ -935,7 +965,7 @@ textarea:focus {
   display: grid;
   grid-template-rows: var(--bar) auto minmax(0, 1fr);
   min-height: 0;
-  background: var(--chrome);
+  background: var(--paper);
 }
 
 .panel-head {
@@ -943,7 +973,7 @@ textarea:focus {
   align-items: center;
   gap: var(--space-half);
   padding: 0 var(--space-1);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--rule);
 }
 
 .panel-tab {
@@ -953,13 +983,13 @@ textarea:focus {
   padding: 0 var(--space-1);
   background: none;
   border: 1px solid transparent;
-  color: var(--muted);
+  color: var(--ink-dim);
 }
 
 .panel-tab.chosen {
   background: var(--selected);
-  border-color: var(--input);
-  color: var(--foreground);
+  border-color: var(--rule-strong);
+  color: var(--ink);
 }
 
 .next-step {
@@ -1001,12 +1031,12 @@ textarea:focus {
   height: var(--control);
   padding: 0 var(--space-1);
   border-radius: var(--radius-small);
-  color: var(--foreground);
+  color: var(--ink);
   font-weight: 400;
 }
 
 .next-step button.solid {
-  color: var(--on-solid);
+  color: var(--paper);
 }
 
 .panel-body {
@@ -1021,9 +1051,9 @@ textarea:focus {
   display: block;
   width: 100%;
   height: calc(var(--space-5) * 10);
-  border: 1px solid var(--border);
+  border: 1px solid var(--rule);
   border-radius: var(--radius);
-  background: white;
+  background: var(--preview-canvas);
 }
 
 .changes,
@@ -1056,7 +1086,7 @@ textarea:focus {
 .kind {
   display: inline-block;
   min-width: calc(var(--space-5) * 2);
-  color: var(--dim);
+  color: var(--ink-faint);
   font-size: var(--text-small);
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -1064,7 +1094,7 @@ textarea:focus {
 
 .counts {
   margin-left: var(--space-1);
-  color: var(--dim);
+  color: var(--ink-faint);
   font-size: var(--text-meta);
 }
 
@@ -1073,8 +1103,8 @@ textarea:focus {
   margin: var(--space-half) 0 var(--space-1);
   padding: var(--space-1);
   overflow: auto;
-  background: var(--background);
-  border: 1px solid var(--border);
+  background: var(--paper);
+  border: 1px solid var(--rule);
   border-radius: var(--radius);
   font-family: var(--mono);
   font-size: var(--text-small);
@@ -1090,7 +1120,7 @@ textarea:focus {
 }
 
 .patch .hunk {
-  color: var(--dim);
+  color: var(--ink-faint);
 }
 
 .snapshots li {
@@ -1101,7 +1131,7 @@ textarea:focus {
   gap: var(--space-1);
   min-height: var(--bar);
   padding: var(--space-half) 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--rule);
 }
 
 .snapshots li .row button {
@@ -1117,7 +1147,7 @@ textarea:focus {
 }
 
 .detail-inline {
-  color: var(--dim);
+  color: var(--ink-faint);
   font-size: var(--text-meta);
 }
 
@@ -1135,7 +1165,7 @@ textarea:focus {
   z-index: 20;
   display: grid;
   place-items: center;
-  background: rgb(0 0 0 / 50%);
+  background: var(--scrim);
 }
 
 .dialog {
@@ -1143,13 +1173,13 @@ textarea:focus {
   gap: var(--space-2);
   width: calc(var(--space-5) * 12);
   padding: var(--space-3);
-  background: var(--popover);
-  border: 1px solid var(--input);
+  background: var(--surface);
+  border: 1px solid var(--rule-strong);
   border-radius: var(--radius-large);
 }
 
 .dialog h2 {
-  color: var(--foreground);
+  color: var(--ink);
   font-size: var(--text-title);
   line-height: var(--space-3);
 }
@@ -1157,7 +1187,7 @@ textarea:focus {
 .dialog label {
   display: grid;
   gap: var(--space-half);
-  color: var(--muted);
+  color: var(--ink-dim);
   font-size: var(--text-meta);
 }
 
@@ -1173,8 +1203,8 @@ textarea:focus {
 
 .notice {
   padding: var(--space-1) var(--space-2);
-  background: var(--popover);
-  border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--input));
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--rule-strong));
   border-radius: var(--radius);
-  color: var(--foreground);
+  color: var(--ink);
 }
