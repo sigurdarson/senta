@@ -133,14 +133,16 @@ function TitleRow({ client, session }: { client: Client; session: Session }) {
   const [confirming, setConfirming] = useState(false);
   return (
     <header className="title-row">
-      <span className="title-main">{sessionLabel(session)}</span>
       <span className="title-dim">{baseName(session.project)}</span>
-      <span className="title-dim small">from {session.base}</span>
-      {session.forkedFrom !== null && (
-        <span className="title-dim small">
-          forked from {session.forkedFrom.slice(0, 6)}
-        </span>
-      )}
+      <span className="title-dim" aria-hidden>
+        ›
+      </span>
+      <span className="title-main">{sessionLabel(session)}</span>
+      <span className="title-dim">
+        {session.forkedFrom === null
+          ? `from ${session.base}`
+          : `forked from ${session.forkedFrom.slice(0, 6)}`}
+      </span>
       <span className="spacer" />
       <span className="menu-anchor">
         <button
@@ -258,16 +260,37 @@ export function PreviewControl({
       ? preview.url
       : undefined;
   return (
-    <section aria-label="Preview">
-      <p className={preview.type === "failed" ? "failed" : "detail"}>
-        {preview.type === "stopped" && "Not running."}
-        {preview.type === "starting" &&
-          "Starting… A first start installs dependencies, which can take a while."}
-        {preview.type === "running" && `Running at ${preview.url}`}
-        {preview.type === "failed" && `Could not run: ${preview.reason}`}
-      </p>
-      <span className="row">
+    <section className="panel" aria-label="Preview">
+      <div className="panel-tools">
+        <span className={`dot ${previewDot(preview.type)}`} />
+        <span className="label detail">
+          {preview.type === "stopped" && "Not running"}
+          {preview.type === "starting" && "Starting…"}
+          {preview.type === "running" && preview.url}
+          {preview.type === "failed" && "Could not run"}
+        </span>
+        {url !== undefined && (
+          <>
+            <button
+              className="compact"
+              onClick={() => {
+                setLoads((count) => count + 1);
+              }}
+            >
+              Reload
+            </button>
+            <button
+              className="compact"
+              onClick={() => {
+                api.openPreview(url);
+              }}
+            >
+              Open ↗
+            </button>
+          </>
+        )}
         <button
+          className="compact"
           onClick={() => {
             client.send((request) => ({
               type: running ? "stopPreview" : "startPreview",
@@ -276,30 +299,20 @@ export function PreviewControl({
             }));
           }}
         >
-          {running ? "Stop preview" : "Start preview"}
+          {running ? "Stop" : "Start preview"}
         </button>
-        {url !== undefined && (
-          <>
-            <button
-              onClick={() => {
-                setLoads((count) => count + 1);
-              }}
-            >
-              Reload
-            </button>
-            <button
-              onClick={() => {
-                api.openPreview(url);
-              }}
-            >
-              Open in browser
-            </button>
-          </>
+      </div>
+      <div className="panel-body">
+        {preview.type === "starting" && (
+          <p className="detail">
+            A first start installs dependencies, which can take a while.
+          </p>
         )}
-      </span>
-      {url !== undefined && (
-        <>
-          {/* The project runs on its own origin, sandboxed, without popups or access to the app. */}
+        {preview.type === "failed" && (
+          <p className="failed">{preview.reason}</p>
+        )}
+        {url !== undefined && (
+          /* The project runs on its own origin, sandboxed, without popups or access to the app. */
           <iframe
             key={loads}
             className="preview"
@@ -307,10 +320,23 @@ export function PreviewControl({
             title={`Preview of ${session.agent} on ${session.project}`}
             sandbox="allow-scripts allow-same-origin allow-forms allow-modals"
           />
-        </>
-      )}
+        )}
+      </div>
     </section>
   );
+}
+
+function previewDot(state: Session["preview"]["type"]): string {
+  switch (state) {
+    case "running":
+      return "ready";
+    case "starting":
+      return "working";
+    case "failed":
+      return "failed";
+    case "stopped":
+      return "";
+  }
 }
 
 export function Snapshots({
@@ -345,155 +371,167 @@ export function Snapshots({
     setNaming(undefined);
   };
   return (
-    <section aria-label="Snapshots">
-      {naming === "now" ? (
-        <NameField
-          placeholder="What makes this worth keeping?"
-          onDone={(name) => {
-            keep(null, name);
-          }}
-          onCancel={() => {
-            setNaming(undefined);
-          }}
-        />
-      ) : (
-        <button
-          disabled={session.busy}
-          onClick={() => {
-            setNaming("now");
-          }}
-        >
-          Keep the current state…
-        </button>
-      )}
-      <ul className="snapshots">
-        {newestFirst.map((snapshot, index) => (
-          <li
-            key={snapshot.id}
-            className={snapshot.kept === null ? "" : "kept"}
-          >
-            {naming === snapshot.id ? (
-              <NameField
-                initial={snapshot.kept ?? ""}
-                placeholder="Name this point"
-                onDone={(name) => {
-                  keep(snapshot.id, name);
-                }}
-                onCancel={() => {
-                  setNaming(undefined);
-                }}
-              />
-            ) : (
-              <span>
-                {snapshot.kept === null ? (
-                  snapshot.label
-                ) : (
-                  <>
-                    <strong>★ {snapshot.kept}</strong>{" "}
-                    <span className="detail-inline">{snapshot.label}</span>
-                  </>
-                )}
-              </span>
-            )}
-            <span className="row">
-              {snapshot.promoted !== null &&
-                (snapshot.promoted.url === null ? (
-                  <span className="detail-inline">
-                    Pushed as {snapshot.promoted.branch}
-                  </span>
-                ) : (
+    <section className="panel" aria-label="Snapshots">
+      <div className="panel-tools">
+        {naming === "now" ? (
+          <NameField
+            placeholder="What makes this worth keeping?"
+            onDone={(name) => {
+              keep(null, name);
+            }}
+            onCancel={() => {
+              setNaming(undefined);
+            }}
+          />
+        ) : (
+          <>
+            <span className="label detail">
+              {session.snapshots.length === 1
+                ? "1 snapshot"
+                : `${String(session.snapshots.length)} snapshots`}
+            </span>
+            <button
+              className="compact"
+              disabled={session.busy}
+              onClick={() => {
+                setNaming("now");
+              }}
+            >
+              Keep current state…
+            </button>
+          </>
+        )}
+      </div>
+      <div className="panel-body">
+        <ul className="snapshots">
+          {newestFirst.map((snapshot, index) => (
+            <li
+              key={snapshot.id}
+              className={snapshot.kept === null ? "" : "kept"}
+            >
+              {naming === snapshot.id ? (
+                <NameField
+                  initial={snapshot.kept ?? ""}
+                  placeholder="Name this point"
+                  onDone={(name) => {
+                    keep(snapshot.id, name);
+                  }}
+                  onCancel={() => {
+                    setNaming(undefined);
+                  }}
+                />
+              ) : (
+                <span>
+                  {snapshot.kept === null ? (
+                    snapshot.label
+                  ) : (
+                    <>
+                      <strong>★ {snapshot.kept}</strong>{" "}
+                      <span className="detail-inline">{snapshot.label}</span>
+                    </>
+                  )}
+                </span>
+              )}
+              <span className="row">
+                {snapshot.promoted !== null &&
+                  (snapshot.promoted.url === null ? (
+                    <span className="detail-inline">
+                      Pushed as {snapshot.promoted.branch}
+                    </span>
+                  ) : (
+                    <button
+                      onClick={() => {
+                        if (snapshot.promoted?.url != null) {
+                          api.openPullRequest(snapshot.promoted.url);
+                        }
+                      }}
+                    >
+                      Pull request ↗
+                    </button>
+                  ))}
+                {snapshot.kept !== null && snapshot.promoted === null && (
                   <button
+                    disabled={sent.has(snapshot.id)}
                     onClick={() => {
-                      if (snapshot.promoted?.url != null) {
-                        api.openPullRequest(snapshot.promoted.url);
-                      }
+                      setPromoting(snapshot.id);
                     }}
                   >
-                    Pull request ↗
+                    {sent.has(snapshot.id) ? "Promoting…" : "Promote…"}
                   </button>
-                ))}
-              {snapshot.kept !== null && snapshot.promoted === null && (
+                )}
                 <button
-                  disabled={sent.has(snapshot.id)}
                   onClick={() => {
-                    setPromoting(snapshot.id);
+                    setNaming(snapshot.id);
                   }}
                 >
-                  {sent.has(snapshot.id) ? "Promoting…" : "Promote…"}
+                  {snapshot.kept === null ? "Keep…" : "Rename…"}
                 </button>
-              )}
-              <button
-                onClick={() => {
-                  setNaming(snapshot.id);
-                }}
-              >
-                {snapshot.kept === null ? "Keep…" : "Rename…"}
-              </button>
-              {snapshot.kept !== null && (
+                {snapshot.kept !== null && (
+                  <button
+                    onClick={() => {
+                      client.send((request) => ({
+                        type: "unkeep",
+                        request,
+                        session: session.id,
+                        snapshot: snapshot.id,
+                      }));
+                    }}
+                  >
+                    Unkeep
+                  </button>
+                )}
+                {index > 0 && (
+                  <button
+                    disabled={session.busy}
+                    onClick={() => {
+                      client.send((request) => ({
+                        type: "restore",
+                        request,
+                        session: session.id,
+                        snapshot: snapshot.id,
+                      }));
+                    }}
+                  >
+                    Restore
+                  </button>
+                )}
                 <button
                   onClick={() => {
                     client.send((request) => ({
-                      type: "unkeep",
+                      type: "fork",
                       request,
                       session: session.id,
                       snapshot: snapshot.id,
                     }));
                   }}
                 >
-                  Unkeep
+                  Fork
                 </button>
-              )}
-              {index > 0 && (
-                <button
-                  disabled={session.busy}
-                  onClick={() => {
+              </span>
+              {promoting === snapshot.id && snapshot.kept !== null && (
+                <PromoteForm
+                  name={snapshot.kept}
+                  onSend={(title, body) => {
                     client.send((request) => ({
-                      type: "restore",
+                      type: "promote",
                       request,
                       session: session.id,
                       snapshot: snapshot.id,
+                      title,
+                      body,
                     }));
+                    setSent((was) => new Set([...was, snapshot.id]));
+                    setPromoting(undefined);
                   }}
-                >
-                  Restore
-                </button>
+                  onCancel={() => {
+                    setPromoting(undefined);
+                  }}
+                />
               )}
-              <button
-                onClick={() => {
-                  client.send((request) => ({
-                    type: "fork",
-                    request,
-                    session: session.id,
-                    snapshot: snapshot.id,
-                  }));
-                }}
-              >
-                Fork
-              </button>
-            </span>
-            {promoting === snapshot.id && snapshot.kept !== null && (
-              <PromoteForm
-                name={snapshot.kept}
-                onSend={(title, body) => {
-                  client.send((request) => ({
-                    type: "promote",
-                    request,
-                    session: session.id,
-                    snapshot: snapshot.id,
-                    title,
-                    body,
-                  }));
-                  setSent((was) => new Set([...was, snapshot.id]));
-                  setPromoting(undefined);
-                }}
-                onCancel={() => {
-                  setPromoting(undefined);
-                }}
-              />
-            )}
-          </li>
-        ))}
-      </ul>
+            </li>
+          ))}
+        </ul>
+      </div>
     </section>
   );
 }

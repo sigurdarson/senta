@@ -4,6 +4,8 @@
 import { useState, useSyncExternalStore, type SubmitEvent } from "react";
 import type { Bridge } from "../bridge.ts";
 import type { Client } from "./client.ts";
+import { CrossIcon } from "./icons.tsx";
+import { notices, type Notice } from "./notices.ts";
 import { RightPanel } from "./RightPanel.tsx";
 import { SessionDetail } from "./SessionDetail.tsx";
 import { Sidebar } from "./Sidebar.tsx";
@@ -15,6 +17,8 @@ export function App({ client, api }: { client: Client; api: Bridge }) {
   const [selected, setSelected] = useState<string | undefined>(undefined);
   // Starting a session: false, or the project to start it in, or "" for any.
   const [starting, setStarting] = useState<string | false>(false);
+  const [dismissed, setDismissed] = useState<ReadonlySet<number>>(new Set());
+  const shownNotices = notices(view.problems, dismissed);
   const current = view.sessions.find((session) => session.id === selected);
   const startNew = (project?: string): void => {
     setStarting(project ?? "");
@@ -53,7 +57,7 @@ export function App({ client, api }: { client: Client; api: Bridge }) {
             api={api}
             session={current}
             changes={view.changes[current.id]}
-            problems={view.problems.at(-1)?.request ?? 0}
+            problems={view.problems}
           />
         </>
       )}
@@ -68,15 +72,53 @@ export function App({ client, api }: { client: Client; api: Bridge }) {
           }}
         />
       )}
-      {view.problems.length > 0 && (
+      {shownNotices.length > 0 && (
         <section className="notices" aria-label="Problems">
-          {view.problems.map((problem) => (
-            <p key={problem.request} className="notice">
-              {problem.reason}
-            </p>
+          {shownNotices.map((notice) => (
+            <NoticeCard
+              key={notice.requests[0]}
+              notice={notice}
+              onDismiss={() => {
+                setDismissed((was) => new Set([...was, ...notice.requests]));
+              }}
+            />
           ))}
         </section>
       )}
+    </div>
+  );
+}
+
+/** A problem, two lines at most until opened, and how often it happened. */
+function NoticeCard({
+  notice,
+  onDismiss,
+}: {
+  notice: Notice;
+  onDismiss: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const times = notice.requests.length;
+  return (
+    <div className="notice" role="alert">
+      <button
+        className={open ? "notice-text open" : "notice-text"}
+        aria-expanded={open}
+        title={open ? undefined : "Show all of it"}
+        onClick={() => {
+          setOpen((was) => !was);
+        }}
+      >
+        {notice.reason}
+      </button>
+      {times > 1 && <span className="count">{times}×</span>}
+      <button
+        className="icon-button small"
+        aria-label="Dismiss"
+        onClick={onDismiss}
+      >
+        <CrossIcon size={12} />
+      </button>
     </div>
   );
 }

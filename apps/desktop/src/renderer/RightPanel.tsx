@@ -22,8 +22,8 @@ export function RightPanel({
   api: Bridge;
   session: Session;
   changes: View["changes"][string] | undefined;
-  /** The newest problem's request, so a request waiting on an answer can stop waiting. */
-  problems: number;
+  /** Problems the daemon reported, so a request waiting on an answer can stop waiting. */
+  problems: View["problems"];
 }) {
   const [panel, setPanel] = useState<Panel>("changes");
   const tab = (name: Panel, label: string) => (
@@ -54,22 +54,25 @@ export function RightPanel({
           setPanel("snapshots");
         }}
       />
-      <div className="panel-body">
-        {panel === "preview" && (
-          <PreviewControl client={client} api={api} session={session} />
-        )}
-        {panel === "changes" && (
-          <Changes client={client} session={session} shown={changes} />
-        )}
-        {panel === "snapshots" && (
-          <Snapshots
-            client={client}
-            api={api}
-            session={session}
-            problems={problems}
-          />
-        )}
-      </div>
+      {panel === "preview" && (
+        <PreviewControl client={client} api={api} session={session} />
+      )}
+      {panel === "changes" && (
+        <Changes
+          client={client}
+          session={session}
+          shown={changes}
+          problems={problems}
+        />
+      )}
+      {panel === "snapshots" && (
+        <Snapshots
+          client={client}
+          api={api}
+          session={session}
+          problems={problems.at(-1)?.request ?? 0}
+        />
+      )}
     </aside>
   );
 }

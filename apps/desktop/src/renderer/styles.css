@@ -551,6 +551,7 @@ textarea:focus {
 }
 
 .title-main {
+  min-width: 0;
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
@@ -560,10 +561,6 @@ textarea:focus {
 .title-dim {
   color: var(--ink-faint);
   white-space: nowrap;
-}
-
-.small {
-  font-size: var(--text-meta);
 }
 
 .menu-anchor {
@@ -668,7 +665,7 @@ textarea:focus {
 .column {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-3);
   max-width: var(--reading);
   margin: 0 auto;
   padding: var(--space-3) var(--space-3) var(--space-2);
@@ -693,11 +690,11 @@ textarea:focus {
   overflow-wrap: anywhere;
 }
 
+/* Replies read on the body's 20-pixel lines, a whole step between paragraphs. */
 .markdown {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  line-height: var(--space-3);
+  gap: var(--space-2);
   overflow-wrap: anywhere;
 }
 
@@ -714,8 +711,9 @@ textarea:focus {
   padding: 0 var(--space-half);
   font-family: var(--mono);
   font-size: var(--text-meta);
-  background: var(--surface);
+  background: var(--selected);
   border-radius: var(--radius-small);
+  box-decoration-break: clone;
 }
 
 .markdown .code-block {
@@ -962,13 +960,19 @@ textarea:focus {
 
 /* Right column: tabs, the next-step bar, the panel. */
 .right {
-  display: grid;
-  grid-template-rows: var(--bar) auto minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   min-height: 0;
   background: var(--paper);
 }
 
+.right > .panel {
+  flex: 1;
+}
+
 .panel-head {
+  flex: none;
+  height: var(--bar);
   display: flex;
   align-items: center;
   gap: var(--space-half);
@@ -993,6 +997,7 @@ textarea:focus {
 }
 
 .next-step {
+  flex: none;
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -1039,10 +1044,38 @@ textarea:focus {
   color: var(--paper);
 }
 
+/* Each view of the right column: a bar of its own tools, lined up with the centre's tab strip,
+   over what it shows. */
+.panel {
+  display: grid;
+  grid-template-rows: var(--bar) minmax(0, 1fr);
+  min-height: 0;
+}
+
+.panel-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: 0 var(--space-1) 0 var(--space-2);
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--text-meta);
+  white-space: nowrap;
+}
+
+.panel-tools select {
+  font-size: var(--text-meta);
+}
+
+.panel-tools form {
+  flex: 1;
+}
+
 .panel-body {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+  min-height: 0;
   overflow-y: auto;
   padding: var(--space-2);
 }
@@ -1191,20 +1224,56 @@ textarea:focus {
   font-size: var(--text-meta);
 }
 
+/* Notices stay inside the window: two lines each until opened, the rest a click away. */
 .notices {
   position: fixed;
   right: var(--space-2);
-  bottom: calc(var(--bar) + var(--space-1));
+  bottom: calc(var(--bar) + var(--space-2));
   z-index: 30;
   display: grid;
   gap: var(--space-1);
-  max-width: calc(var(--space-5) * 9);
+  width: min(calc(var(--space-5) * 9), calc(100vw - var(--space-4)));
 }
 
 .notice {
-  padding: var(--space-1) var(--space-2);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-half) var(--space-half) var(--space-half) var(--space-2);
   background: var(--surface);
   border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--rule-strong));
   border-radius: var(--radius);
   color: var(--ink);
+}
+
+.notice-text {
+  display: -webkit-box;
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  padding: var(--space-half) 0;
+  overflow: hidden;
+  background: none;
+  border: none;
+  font-size: var(--text-meta);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.notice-text:hover:not(:disabled) {
+  background: none;
+}
+
+.notice-text.open {
+  display: block;
+  max-height: 40vh;
+  overflow-y: auto;
+  user-select: text;
+}
+
+.notice .count {
+  line-height: var(--control);
 }

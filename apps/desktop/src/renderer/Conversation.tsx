@@ -296,11 +296,7 @@ function Composer({ client, session }: { client: Client; session: Session }) {
           value={text}
           rows={1}
           aria-label="Message"
-          placeholder={
-            session.active
-              ? "Message the agent"
-              : "Message the agent. It starts again with this message."
-          }
+          placeholder="Message the agent"
           onChange={(event) => {
             setText(event.target.value);
           }}
