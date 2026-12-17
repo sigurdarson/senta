@@ -32,7 +32,7 @@ pub use recipe::{
     Framework, PORT_PLACEHOLDER, RECIPE_FILE, Recipe, RecipeError, Service, command_spec,
 };
 pub use resources::{Machine, ResourceError, estimate, tree_memory};
-pub use snapshots::{ChangeKind, FileChange, MAX_PATCH_LINES, Snapshot, Snapshots};
+pub use snapshots::{ChangeKind, FileChange, MAX_PATCH_LINES, Snapshot, Snapshots, project_gone};
 pub use store::{
     CopyRecord, CopyState, KeptPoint, ProcessRecord, SessionRecord, Store, StoreError,
 };
