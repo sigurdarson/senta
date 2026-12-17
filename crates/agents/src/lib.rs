@@ -3,6 +3,6 @@
 pub mod link;
 pub mod permission;
 
-pub use agent_client_protocol_schema::ProtocolVersion;
 pub use agent_client_protocol_schema::v1 as acp;
+pub use agent_client_protocol_schema::{MaybeUndefined, ProtocolVersion};
 pub use link::{Incoming, Link, LinkError};

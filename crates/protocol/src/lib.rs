@@ -263,6 +263,9 @@ pub struct Session {
     pub active: bool,
     /// The session it was forked from, if it was.
     pub forked_from: Option<String>,
+    /// What it is about, in a few words: the agent's own title for it, or the start of its first
+    /// prompt until the agent gives one. Redacted.
+    pub title: Option<String>,
     /// Whether the project runs in its copy, to be seen (decision 0049).
     pub preview: Preview,
     /// Its snapshots, oldest first. The first is the copy as the session started.

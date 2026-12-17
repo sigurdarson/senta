@@ -42,6 +42,7 @@ const MIGRATIONS: &[&str] = &[
     );",
     "ALTER TABLE kept ADD COLUMN promoted_branch TEXT;
      ALTER TABLE kept ADD COLUMN promoted_url TEXT;",
+    "ALTER TABLE sessions ADD COLUMN title TEXT;",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -261,6 +262,9 @@ pub struct SessionRecord {
     pub created_at_ms: i64,
     /// The session this one was forked from, if it was.
     pub forked_from: Option<String>,
+    /// What the session is about, in a few words: the agent's title for it, or the start of its
+    /// first prompt until the agent gives one.
+    pub title: Option<String>,
 }
 
 impl Store {
@@ -301,6 +305,16 @@ impl Store {
 
     /// # Errors
     /// If the database cannot be written.
+    pub fn set_session_title(&self, id: &str, title: &str) -> Result<(), StoreError> {
+        self.connection.execute(
+            "UPDATE sessions SET title = ?1 WHERE id = ?2",
+            params![title, id],
+        )?;
+        Ok(())
+    }
+
+    /// # Errors
+    /// If the database cannot be written.
     pub fn set_session_turns(&self, id: &str, turns: u32) -> Result<(), StoreError> {
         self.connection.execute(
             "UPDATE sessions SET turns = ?1 WHERE id = ?2",
@@ -313,7 +327,7 @@ impl Store {
     /// If the database cannot be read.
     pub fn sessions(&self) -> Result<Vec<SessionRecord>, StoreError> {
         let mut statement = self.connection.prepare(
-            "SELECT id, agent, project, base, agent_session, turns, created_at, forked_from
+            "SELECT id, agent, project, base, agent_session, turns, created_at, forked_from, title
              FROM sessions ORDER BY created_at, id",
         )?;
         let rows = statement.query_map([], |row| {
@@ -326,6 +340,7 @@ impl Store {
                 turns: row.get(5)?,
                 created_at_ms: row.get(6)?,
                 forked_from: row.get(7)?,
+                title: row.get(8)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -514,6 +529,7 @@ mod tests {
             turns: 0,
             created_at_ms: 1,
             forked_from: Some("b".into()),
+            title: None,
         };
         assert!(
             store.insert_session(&session).is_err(),
@@ -523,11 +539,13 @@ mod tests {
         store.insert_session(&session).unwrap();
         store.set_session_agent_session("a", "agent-1").unwrap();
         store.set_session_turns("a", 3).unwrap();
+        store.set_session_title("a", "Fix the header").unwrap();
         assert_eq!(
             store.sessions().unwrap(),
             [SessionRecord {
                 agent_session: Some("agent-1".into()),
                 turns: 3,
+                title: Some("Fix the header".into()),
                 ..session
             }]
         );
@@ -550,6 +568,7 @@ mod tests {
                 turns: 0,
                 created_at_ms: 1,
                 forked_from: None,
+                title: None,
             })
             .unwrap();
         let point = |snapshot: &str, name: &str, at| KeptPoint {

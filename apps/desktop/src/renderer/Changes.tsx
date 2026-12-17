@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { FileChange, Session } from "@senta/protocol";
 import type { Client } from "./client.ts";
+import type { View } from "./view.ts";
 
 type Shown =
   | {
@@ -16,10 +17,12 @@ export function Changes({
   client,
   session,
   shown,
+  problems,
 }: {
   client: Client;
   session: Session;
   shown: Shown;
+  problems: View["problems"];
 }) {
   const snapshots = session.snapshots;
   // Unchosen ends follow the session: from its start, to its latest snapshot.
@@ -28,15 +31,18 @@ export function Changes({
   const from = chosenFrom ?? snapshots[0]?.id;
   const to = chosenTo ?? snapshots.at(-1)?.id;
   const id = session.id;
+  // The request for the changes shown, so a refusal of it ends the wait.
+  const [asked, setAsked] = useState<number | undefined>(undefined);
   useEffect(() => {
     if (from !== undefined && to !== undefined) {
-      client.send((request) => ({
+      const request = client.send((request) => ({
         type: "changes",
         request,
         session: id,
         from,
         to,
       }));
+      setAsked(request);
     }
   }, [client, id, from, to]);
 
@@ -59,25 +65,33 @@ export function Changes({
     </select>
   );
 
+  const refused =
+    current === undefined &&
+    problems.some((problem) => problem.request === asked);
   return (
-    <section aria-label="Changes">
-      <h2>Changes</h2>
-      {from !== undefined && to !== undefined && (
-        <p className="row detail">
-          From {pick(from, setFrom)} to {pick(to, setTo)}
-        </p>
-      )}
-      {current === undefined ? (
-        <p className="empty">Looking…</p>
-      ) : current.files.length === 0 ? (
-        <p className="empty">No changes.</p>
-      ) : (
-        <ul className="changes">
-          {current.files.map((file) => (
-            <File key={file.path} file={file} />
-          ))}
-        </ul>
-      )}
+    <section className="panel" aria-label="Changes">
+      <div className="panel-tools detail">
+        {from !== undefined && to !== undefined && (
+          <>
+            From {pick(from, setFrom)} to {pick(to, setTo)}
+          </>
+        )}
+      </div>
+      <div className="panel-body">
+        {refused ? (
+          <p className="failed">Could not read these changes.</p>
+        ) : current === undefined ? (
+          <p className="empty">Looking…</p>
+        ) : current.files.length === 0 ? (
+          <p className="empty">No changes.</p>
+        ) : (
+          <ul className="changes">
+            {current.files.map((file) => (
+              <File key={file.path} file={file} />
+            ))}
+          </ul>
+        )}
+      </div>
     </section>
   );
 }

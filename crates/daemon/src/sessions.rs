@@ -28,7 +28,7 @@ use agents::acp::{
     LoadSessionRequest, NewSessionRequest, PromptRequest, RequestPermissionOutcome,
     ResumeSessionRequest, SessionId, SessionUpdate, StopReason, TextContent, ToolCallStatus,
 };
-use agents::{Incoming, Link, ProtocolVersion, permission};
+use agents::{Incoming, Link, MaybeUndefined, ProtocolVersion, permission};
 use protocol::{
     ChangeKind, DaemonMessage, FileChange, Preview, Promoted, Session, Snapshot, ToolStatus,
     TranscriptEntry, TurnOutcome,
@@ -236,6 +236,7 @@ impl Sessions {
                 busy: false,
                 active: false,
                 forked_from: record.forked_from,
+                title: record.title,
                 preview: Preview::Stopped,
                 snapshots: taken,
             };
@@ -473,6 +474,7 @@ impl Sessions {
             busy: false,
             active: true,
             forked_from: forked_from.clone(),
+            title: None,
             preview: Preview::Stopped,
             snapshots: taken.into_iter().map(snapshot).collect(),
         };
@@ -656,6 +658,14 @@ impl Sessions {
             &transcript,
             TranscriptEntry::Prompt { text: text.clone() },
         );
+        // Until the agent names the session, its first prompt does.
+        let untitled = lock(&self.live)
+            .get(session)
+            .is_some_and(|live| live.info.title.is_none());
+        if untitled {
+            let provisional = lock(&transcript).redact(&text);
+            self.retitle(session, &provisional);
+        }
         // With the agent running, the prompt is sent now, before anything else this client sends
         // can be handled, such as a cancel.
         let sent = running.then(|| self.dispatch(session, &text));
@@ -911,6 +921,35 @@ impl Sessions {
         url.map(drop).map_err(|error| {
             format!("{branch} was pushed, but the pull request could not be opened: {error}")
         })
+    }
+
+    /// Names a session, in a few words on one line, records it, and tells every client.
+    fn retitle(&self, session: &str, title: &str) {
+        let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        let title: String = if title.chars().count() > MAX_TITLE {
+            let mut cut: String = title.chars().take(MAX_TITLE - 1).collect();
+            cut.push('…');
+            cut
+        } else {
+            title
+        };
+        if title.is_empty() {
+            return;
+        }
+        {
+            let mut live = lock(&self.live);
+            let Some(found) = live.get_mut(session) else {
+                return;
+            };
+            if found.info.title.as_deref() == Some(title.as_str()) {
+                return;
+            }
+            found.info.title = Some(title.clone());
+        }
+        if let Err(error) = lock(&self.store).set_session_title(session, &title) {
+            eprintln!("daemon: could not record a session's title: {error}");
+        }
+        self.changed(session);
     }
 
     /// Takes the mark off a kept point. The snapshot stays.
@@ -1291,7 +1330,13 @@ impl Sessions {
                     link.respond(&id, Err(AcpError::method_not_found()));
                 }
                 Incoming::Notification(AgentNotification::SessionNotification(notification)) => {
-                    if !replaying.load(Ordering::SeqCst)
+                    if let SessionUpdate::SessionInfoUpdate(info) = &notification.update {
+                        // The agent's own name for what the session is about (decision 0055).
+                        if let MaybeUndefined::Value(title) = &info.title {
+                            let title = lock(&transcript).redact(title);
+                            self.retitle(&session, &title);
+                        }
+                    } else if !replaying.load(Ordering::SeqCst)
                         && let Some(entry) = entry(notification.update)
                     {
                         self.emit(&session, &transcript, entry);
@@ -1393,6 +1438,7 @@ impl Parts {
             turns: 0,
             created_at_ms: copy.created_at_ms,
             forked_from: plan.fork.as_ref().map(|from| from.session.clone()),
+            title: None,
         };
         let started = store
             .insert_session(&record)
@@ -1525,6 +1571,9 @@ fn snapshot(taken: variations::Snapshot) -> Snapshot {
         promoted: None,
     }
 }
+
+/// The longest title a session is shown with.
+const MAX_TITLE: usize = 80;
 
 /// The longest name a kept point may have.
 const MAX_KEPT_NAME: usize = 100;

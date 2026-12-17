@@ -1154,7 +1154,18 @@ await test(
       agent: "fake",
     });
     const { session } = (await one.until("sessionStarted")).message;
+    assert.equal(session.title, null, "a new session has no title yet");
     const before = await prompted(one.socket, one.until, session.id, "whoami");
+    const titles = before.seen.flatMap((m) =>
+      isType(m, "sessionChanged") && m.session.id === session.id
+        ? [m.session.title]
+        : [],
+    );
+    assert.deepEqual(
+      titles,
+      ["whoami", "Fake work: whoami"],
+      "named by its first prompt, then by the agent",
+    );
     const [agentSession, texts] = before.said.split(" ");
     assert.equal(texts, "1");
     await prompted(one.socket, one.until, session.id, "write resumed.txt kept");
@@ -1228,6 +1239,11 @@ await test(
     const back = two.state.sessions.find((s) => s.id === session.id);
     assert.ok(back !== undefined, "the session is listed again");
     assert.equal(back.active, false);
+    assert.equal(
+      back.title,
+      "Fake work: whoami",
+      "the title survives a restart",
+    );
     assert.ok(back.snapshots.some((s) => s.label === "turn 2"));
     assert.deepEqual(
       back.snapshots.flatMap((s) =>

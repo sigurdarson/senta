@@ -12,6 +12,7 @@ function session(id: string, changes: Partial<Session> = {}): Session {
     busy: false,
     active: true,
     forkedFrom: null,
+    title: null,
     preview: { type: "stopped" },
     snapshots: [{ id: `${id}-0`, label: "start", kept: null, promoted: null }],
     ...changes,

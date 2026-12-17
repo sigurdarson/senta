@@ -45,10 +45,50 @@ pub fn run(dir: &Path, args: &[&str]) -> Result<String, String> {
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
+        // Named by its command alone: the options around it are long, internal paths that bury
+        // what went wrong when the reason is shown to a person.
         Err(format!(
             "git {} failed: {}",
-            args.join(" "),
+            command_of(args),
             String::from_utf8_lossy(&output.stderr).trim()
         ))
+    }
+}
+
+/// The git command among `args`, such as `diff`, past the options before it.
+fn command_of<'a>(args: &[&'a str]) -> &'a str {
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        if *arg == "-c" || *arg == "-C" {
+            rest.next();
+        } else if !arg.starts_with('-') {
+            return arg;
+        }
+    }
+    "command"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_is_named_by_its_command_not_its_options() {
+        assert_eq!(
+            command_of(&[
+                "-c",
+                "user.name=Senta",
+                "--git-dir=/a/b.git",
+                "--work-tree=/a/copy",
+                "diff",
+                "--numstat",
+            ]),
+            "diff"
+        );
+        assert_eq!(command_of(&["--version"]), "command");
+        let dir = std::env::temp_dir();
+        let failed = run(&dir, &["--git-dir=/nowhere/at/all.git", "log"]).unwrap_err();
+        assert!(failed.starts_with("git log failed: "), "{failed}");
+        assert!(!failed.contains("--git-dir"), "{failed}");
     }
 }

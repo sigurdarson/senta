@@ -59,6 +59,7 @@ fn session_events() -> Result<(), serde_json::Error> {
                 busy: false,
                 active: true,
                 forked_from: None,
+                title: Some("Fix the header".into()),
                 preview: Preview::Running {
                     url: "http://abc.localhost:4000/".into(),
                 },
@@ -74,7 +75,7 @@ fn session_events() -> Result<(), serde_json::Error> {
             },
         },
         &json!({ "type": "sessionStarted", "request": 7, "session": {
-            "id": "abc", "agent": "claude", "project": "/p", "base": "main", "busy": false, "active": true, "forkedFrom": null,
+            "id": "abc", "agent": "claude", "project": "/p", "base": "main", "busy": false, "active": true, "forkedFrom": null, "title": "Fix the header",
             "preview": { "type": "running", "url": "http://abc.localhost:4000/" },
             "snapshots": [{ "id": "c0", "label": "start", "kept": "good", "promoted": { "branch": "me/good", "url": null } }] } }),
     )?;
