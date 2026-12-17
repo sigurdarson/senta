@@ -60,6 +60,7 @@ fn session_events() -> Result<(), serde_json::Error> {
                 active: true,
                 forked_from: None,
                 title: Some("Fix the header".into()),
+                subagents: vec![],
                 preview: Preview::Running {
                     url: "http://abc.localhost:4000/".into(),
                 },
@@ -75,7 +76,7 @@ fn session_events() -> Result<(), serde_json::Error> {
             },
         },
         &json!({ "type": "sessionStarted", "request": 7, "session": {
-            "id": "abc", "agent": "claude", "project": "/p", "base": "main", "busy": false, "active": true, "forkedFrom": null, "title": "Fix the header",
+            "id": "abc", "agent": "claude", "project": "/p", "base": "main", "busy": false, "active": true, "forkedFrom": null, "title": "Fix the header", "subagents": [],
             "preview": { "type": "running", "url": "http://abc.localhost:4000/" },
             "snapshots": [{ "id": "c0", "label": "start", "kept": "good", "promoted": { "branch": "me/good", "url": null } }] } }),
     )?;
@@ -125,6 +126,18 @@ fn changes() -> Result<(), serde_json::Error> {
         &json!({ "type": "changes", "request": 4, "session": "abc", "from": "c0", "to": "c1",
             "files": [{ "path": "b.txt", "oldPath": "a.txt", "kind": "renamed", "additions": 1,
             "deletions": 0, "binary": false, "patch": "+x", "truncated": false }] }),
+    )
+}
+
+#[test]
+fn subagent_entries_nest() -> Result<(), serde_json::Error> {
+    round_trip(
+        &TranscriptEntry::FromSubagent {
+            subagent: "child".into(),
+            entry: Box::new(TranscriptEntry::AgentText { text: "hi".into() }),
+        },
+        &json!({ "type": "fromSubagent", "subagent": "child",
+            "entry": { "type": "agentText", "text": "hi" } }),
     )
 }
 

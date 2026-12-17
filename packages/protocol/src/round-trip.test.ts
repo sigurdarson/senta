@@ -71,6 +71,9 @@ const idleDataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-idle-"));
 const previewDataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-preview-"));
 const signalDataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-signal-"));
 const restartDataDir = mkdtempSync(join(tmpdir(), "senta-round-trip-restart-"));
+const subagentDataDir = mkdtempSync(
+  join(tmpdir(), "senta-round-trip-subagent-"),
+);
 // Built before any test runs, so compiling never counts against a test's time limit, and the
 // daemon is started itself rather than through cargo, so signals reach it.
 const daemonProgram = built("daemon", "daemon");
@@ -1342,6 +1345,100 @@ await test(
   },
 );
 
+await test(
+  "sub-agents are sessions of their own: announced, nested, redacted, and kept",
+  { timeout: 60_000 },
+  async () => {
+    const agentFlag = ["--agent", `fake=${fakeAgent}`];
+    const first = startDaemon(subagentDataDir, ...agentFlag);
+    const one = await client(await first.ready);
+    send(one.socket, {
+      type: "startSession",
+      request: 1,
+      project: repoRoot,
+      base: "HEAD",
+      agent: "fake",
+    });
+    const { session } = (await one.until("sessionStarted")).message;
+    assert.deepEqual(session.subagents, [], "a new session has no sub-agents");
+    const turn = await prompted(
+      one.socket,
+      one.until,
+      session.id,
+      `delegate look up ${SECRET} please`,
+    );
+    assert.equal(turn.said, "delegated", "only the session's own words");
+    const shown = entries(turn.seen, session.id);
+    const fromSubagents = shown.flatMap((e) =>
+      e.type === "fromSubagent" ? [e] : [],
+    );
+    const announced = shown.flatMap((e) => (e.type === "subagent" ? [e] : []));
+    assert.equal(announced.length, 1, "the session's own sub-agent");
+    const [started] = announced;
+    assert.ok(started !== undefined);
+    const helperId = started.id;
+    assert.ok(helperId.endsWith("-helper"));
+    assert.equal(started.title, "Helper");
+    assert.equal(started.description, "look up [redacted] please");
+    const helperSaid = fromSubagents
+      .filter((e) => e.subagent === helperId)
+      .flatMap((e) => (e.entry.type === "agentText" ? [e.entry.text] : []))
+      .join("");
+    assert.equal(
+      helperSaid,
+      "look up [redacted] please",
+      "its streamed words, redacted though the secret was split",
+    );
+    const nested = fromSubagents.find(
+      (e) => e.subagent === helperId && e.entry.type === "subagent",
+    );
+    assert.ok(nested !== undefined, "it started a sub-agent of its own");
+    const readerId = nested.entry.type === "subagent" ? nested.entry.id : "";
+    assert.ok(
+      fromSubagents.some(
+        (e) => e.subagent === readerId && e.entry.type === "toolCall",
+      ),
+      "whose work is its own",
+    );
+    assert.ok(!JSON.stringify(turn.seen).includes(SECRET));
+
+    const changes = turn.seen.flatMap((m) =>
+      isType(m, "sessionChanged") && m.session.id === session.id
+        ? [m.session.subagents]
+        : [],
+    );
+    const last = changes.at(-1) ?? [];
+    assert.deepEqual(
+      last.map((s) => [s.id, s.parent, s.title, s.state]),
+      [
+        [helperId, null, "Helper", "idle"],
+        [readerId, helperId, "Reader", "idle"],
+      ],
+      "each finished, nested under the one that started it",
+    );
+    assert.ok(
+      changes.some((list) => list.some((s) => s.state === "working")),
+      "and was shown working first",
+    );
+    send(one.socket, { type: "stop" });
+    assert.equal(await first.exited, 0);
+
+    const second = startDaemon(subagentDataDir, ...agentFlag);
+    const two = await client(await second.ready);
+    const back = two.state.sessions.find((s) => s.id === session.id);
+    assert.deepEqual(
+      back?.subagents.map((s) => [s.id, s.parent, s.title, s.state]),
+      [
+        [helperId, null, "Helper", "idle"],
+        [readerId, helperId, "Reader", "idle"],
+      ],
+      "sub-agents survive a restart",
+    );
+    send(two.socket, { type: "stop" });
+    assert.equal(await second.exited, 0);
+  },
+);
+
 // If a test above failed before a daemon could exit, stop it so nothing outlives the test run.
 for (const child of started) {
   if (isRunning(child)) {
@@ -1351,5 +1448,6 @@ for (const child of started) {
 rmSync(dataDir, { recursive: true, force: true });
 rmSync(idleDataDir, { recursive: true, force: true });
 rmSync(restartDataDir, { recursive: true, force: true });
+rmSync(subagentDataDir, { recursive: true, force: true });
 rmSync(signalDataDir, { recursive: true, force: true });
 rmSync(previewDataDir, { recursive: true, force: true });

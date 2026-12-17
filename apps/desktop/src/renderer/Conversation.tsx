@@ -128,6 +128,16 @@ function Message({ item, live }: { item: Item; live: boolean }) {
       return <Markdown text={block.text} />;
     case "thought":
       return <Thought text={block.text} live={live} />;
+    case "subagent":
+      return (
+        <p className="quiet-line">
+          <ToolIcon />
+          <span>Started {block.title ?? "a sub-agent"}</span>
+          {block.description !== null && (
+            <span className="dim">{block.description}</span>
+          )}
+        </p>
+      );
     case "tool":
     case "permission":
       return null;

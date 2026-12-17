@@ -8,6 +8,8 @@
 //! - `linger` makes it keep running after its input closes, as a stuck agent would, so a test can
 //!   check that it is stopped rather than left to exit on its own.
 //! - `whoami` says which session the prompt was for, and how many texts the prompt held.
+//! - `delegate <text>` starts a sub-agent that says the text and starts a sub-agent of its own, as
+//!   agents that delegate do, if the client offered sub-agents. Otherwise it says it cannot.
 //!
 //! After its first prompt it names the session, as agents that title their sessions do: "Fake work:"
 //! and the prompt's first word.
@@ -27,12 +29,13 @@ use std::path::{Path, PathBuf};
 use agents::ProtocolVersion;
 use agents::acp::{
     AgentCapabilities, AgentResponse, ClientNotification, ClientRequest, ContentBlock,
-    ContentChunk, InitializeResponse, LoadSessionResponse, NewSessionResponse, PermissionOption,
-    PermissionOptionKind, PromptRequest, PromptResponse, RequestId, RequestPermissionOutcome,
-    RequestPermissionRequest, RequestPermissionResponse, ResumeSessionResponse,
-    SessionCapabilities, SessionId, SessionInfoUpdate, SessionNotification,
-    SessionResumeCapabilities, SessionUpdate, StopReason, TextContent, ToolCall, ToolCallLocation,
-    ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
+    ContentChunk, IdleStateUpdate, InitializeResponse, LoadSessionResponse, NewSessionResponse,
+    PermissionOption, PermissionOptionKind, PromptRequest, PromptResponse, RequestId,
+    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    ResumeSessionResponse, RunningStateUpdate, SessionCapabilities, SessionId, SessionInfoUpdate,
+    SessionNotification, SessionResumeCapabilities, SessionUpdate, StateUpdate, StopReason,
+    SubagentUpdate, TextContent, ToolCall, ToolCallLocation, ToolCallStatus, ToolCallUpdate,
+    ToolCallUpdateFields, ToolKind,
 };
 use serde_json::{Map, Value, json};
 
@@ -49,6 +52,7 @@ fn main() {
         waiting: None,
         linger: false,
         titled: false,
+        subagents: false,
         next_id: 0,
     };
     agent.run();
@@ -69,6 +73,8 @@ struct Agent<L> {
     linger: bool,
     /// Whether it has named the session yet.
     titled: bool,
+    /// Whether the client offered to show sub-agents as sessions of their own.
+    subagents: bool,
     next_id: i64,
 }
 
@@ -117,7 +123,8 @@ impl<L: Iterator<Item = std::io::Result<String>>> Agent<L> {
 
     fn handle(&mut self, id: RequestId, request: ClientRequest) {
         match request {
-            ClientRequest::InitializeRequest(_) => {
+            ClientRequest::InitializeRequest(initialize) => {
+                self.subagents = initialize.client_capabilities.subagents.is_some();
                 let load_only = std::env::var_os(LOAD_ONLY).is_some();
                 let mut sessions = SessionCapabilities::new();
                 if std::env::var_os("SENTA_FAKE_AGENT_NO_RESUME").is_none() && !load_only {
@@ -235,6 +242,14 @@ impl<L: Iterator<Item = std::io::Result<String>>> Agent<L> {
                 );
                 StopReason::EndTurn
             }
+            "delegate" if self.subagents => {
+                delegate(session, rest);
+                StopReason::EndTurn
+            }
+            "delegate" => {
+                say(session, "cannot delegate");
+                StopReason::EndTurn
+            }
             "linger" => {
                 self.linger = true;
                 StopReason::EndTurn
@@ -312,6 +327,60 @@ impl<L: Iterator<Item = std::io::Result<String>>> Agent<L> {
             }
         }
     }
+}
+
+/// A sub-agent that says `text` and starts one of its own, which reads a file, each reported on its
+/// own session.
+fn delegate(session: &SessionId, text: &str) {
+    let helper = SessionId::new(format!("{session}-helper"));
+    let reader = SessionId::new(format!("{session}-reader"));
+    let running = || StateUpdate::Running(RunningStateUpdate::new());
+    let idle = || StateUpdate::Idle(IdleStateUpdate::new());
+    update(
+        session,
+        SessionUpdate::SubagentUpdate(
+            SubagentUpdate::new(helper.clone())
+                .title("Helper")
+                .description(text.to_owned())
+                .state(running()),
+        ),
+    );
+    let middle = (text.len() / 2..=text.len())
+        .find(|i| text.is_char_boundary(*i))
+        .unwrap_or(0);
+    for part in [&text[..middle], &text[middle..]] {
+        say(&helper, part);
+    }
+    update(
+        &helper,
+        SessionUpdate::SubagentUpdate(
+            SubagentUpdate::new(reader.clone())
+                .title("Reader")
+                .state(running()),
+        ),
+    );
+    update(
+        &reader,
+        SessionUpdate::ToolCall(ToolCall::new("read-1", "Read notes.md").kind(ToolKind::Read)),
+    );
+    update(
+        &helper,
+        SessionUpdate::SubagentUpdate(SubagentUpdate::new(reader).state(idle())),
+    );
+    update(
+        session,
+        SessionUpdate::SubagentUpdate(SubagentUpdate::new(helper).state(idle())),
+    );
+    say(session, "delegated");
+}
+
+fn say(session: &SessionId, text: &str) {
+    update(
+        session,
+        SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(TextContent::new(
+            text,
+        )))),
+    );
 }
 
 fn update(session: &SessionId, update: SessionUpdate) {

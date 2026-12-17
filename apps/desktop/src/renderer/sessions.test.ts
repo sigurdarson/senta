@@ -19,6 +19,7 @@ function session(changes: Partial<Session> = {}): Session {
     forkedFrom: null,
     title: null,
     preview: { type: "stopped" },
+    subagents: [],
     snapshots: [{ id: "s0", label: "start", kept: null, promoted: null }],
     ...changes,
   };

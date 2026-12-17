@@ -12,6 +12,8 @@ export type {
   RejectReason,
   Session,
   Snapshot,
+  Subagent,
+  SubagentState,
   TerminalInfo,
   Token,
   ToolStatus,

@@ -7,6 +7,7 @@
 //! the end of the text that could be the start of a secret is held back until the next part shows
 //! whether it is one.
 
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -144,12 +145,55 @@ fn held_back(text: &str, secrets: &[String]) -> usize {
     longest
 }
 
+/// The streamed text and thought of one agent: the session's own, or one of its sub-agents. Each
+/// keeps its own, so text streamed by two agents at once is never joined (decision 0058).
+#[derive(Default)]
+struct Lane {
+    text: Stream,
+    thought: Stream,
+}
+
+impl Lane {
+    /// Adds what an agent said, and returns what can be shown now.
+    fn record(&mut self, entry: TranscriptEntry, secrets: &[String]) -> Vec<TranscriptEntry> {
+        let mut out = Vec::new();
+        match entry {
+            TranscriptEntry::AgentText { text } => {
+                out.extend(flushed(&mut self.thought, secrets, Said::Thought));
+                let shown = self.text.push(&text, secrets);
+                if !shown.is_empty() {
+                    out.push(TranscriptEntry::AgentText { text: shown });
+                }
+            }
+            TranscriptEntry::AgentThought { text } => {
+                out.extend(flushed(&mut self.text, secrets, Said::Text));
+                let shown = self.thought.push(&text, secrets);
+                if !shown.is_empty() {
+                    out.push(TranscriptEntry::AgentThought { text: shown });
+                }
+            }
+            other => {
+                out.extend(self.flush(secrets));
+                out.push(redact_entry(other, secrets));
+            }
+        }
+        out
+    }
+
+    /// Everything still held back, as the agent's turn ends.
+    fn flush(&mut self, secrets: &[String]) -> Vec<TranscriptEntry> {
+        let mut out: Vec<TranscriptEntry> = flushed(&mut self.text, secrets, Said::Text).collect();
+        out.extend(flushed(&mut self.thought, secrets, Said::Thought));
+        out
+    }
+}
+
 /// A session's transcript: redacts what is recorded, numbers it, and appends it to the session's
 /// file, which only its owner can read.
 pub struct Transcript {
     secrets: Vec<String>,
-    text: Stream,
-    thought: Stream,
+    own: Lane,
+    subagents: BTreeMap<String, Lane>,
     file: File,
     next: u32,
 }
@@ -163,13 +207,7 @@ impl Transcript {
         remove(path)?;
         let file = platform::create_owner_only(path)
             .map_err(|e| format!("could not create {}: {e}", path.display()))?;
-        Ok(Self {
-            secrets,
-            text: Stream::default(),
-            thought: Stream::default(),
-            file,
-            next: 0,
-        })
+        Ok(Self::with(secrets, file, 0))
     }
 
     /// Opens a transcript kept from an earlier run, to carry on where it ended.
@@ -177,48 +215,52 @@ impl Transcript {
         let kept = read(path).map_or(0, |entries| entries.len());
         let file = platform::append_owner_only(path)
             .map_err(|e| format!("could not open {}: {e}", path.display()))?;
-        Ok(Self {
+        Ok(Self::with(
             secrets,
-            text: Stream::default(),
-            thought: Stream::default(),
             file,
-            next: u32::try_from(kept).unwrap_or(u32::MAX),
-        })
+            u32::try_from(kept).unwrap_or(u32::MAX),
+        ))
+    }
+
+    fn with(secrets: Vec<String>, file: File, next: u32) -> Self {
+        Self {
+            secrets,
+            own: Lane::default(),
+            subagents: BTreeMap::new(),
+            file,
+            next,
+        }
     }
 
     /// Records what happened, and returns what to show, numbered. Streamed text may come out later.
     pub fn record(&mut self, entry: TranscriptEntry) -> Vec<(u32, TranscriptEntry)> {
-        let secrets = &self.secrets;
-        let mut out = Vec::new();
-        match entry {
-            TranscriptEntry::AgentText { text } => {
-                out.extend(flushed_thought(&mut self.thought, secrets));
-                let shown = self.text.push(&text, secrets);
-                if !shown.is_empty() {
-                    out.push(TranscriptEntry::AgentText { text: shown });
-                }
+        let out = match entry {
+            TranscriptEntry::FromSubagent { subagent, entry } => {
+                let lane = self.subagents.entry(subagent.clone()).or_default();
+                lane.record(*entry, &self.secrets)
+                    .into_iter()
+                    .map(|entry| TranscriptEntry::FromSubagent {
+                        subagent: subagent.clone(),
+                        entry: Box::new(entry),
+                    })
+                    .collect()
             }
-            TranscriptEntry::AgentThought { text } => {
-                out.extend(flushed_text(&mut self.text, secrets));
-                let shown = self.thought.push(&text, secrets);
-                if !shown.is_empty() {
-                    out.push(TranscriptEntry::AgentThought { text: shown });
-                }
-            }
-            other => {
-                out.extend(flushed_text(&mut self.text, secrets));
-                out.extend(flushed_thought(&mut self.thought, secrets));
-                out.push(redact_entry(other, secrets));
-            }
-        }
+            other => self.own.record(other, &self.secrets),
+        };
         self.write(out)
     }
 
-    /// Ends the streams, as a turn ends, and returns what was still held back.
+    /// Ends every stream, as a turn ends, and returns what was still held back.
     pub fn flush(&mut self) -> Vec<(u32, TranscriptEntry)> {
-        let secrets = &self.secrets;
-        let mut out: Vec<TranscriptEntry> = flushed_text(&mut self.text, secrets).collect();
-        out.extend(flushed_thought(&mut self.thought, secrets));
+        let mut out = self.own.flush(&self.secrets);
+        for (subagent, lane) in &mut self.subagents {
+            out.extend(lane.flush(&self.secrets).into_iter().map(|entry| {
+                TranscriptEntry::FromSubagent {
+                    subagent: subagent.clone(),
+                    entry: Box::new(entry),
+                }
+            }));
+        }
         self.write(out)
     }
 
@@ -256,20 +298,23 @@ impl Transcript {
     }
 }
 
-fn flushed_text(stream: &mut Stream, secrets: &[String]) -> impl Iterator<Item = TranscriptEntry> {
-    let text = stream.flush(secrets);
-    (!text.is_empty())
-        .then_some(TranscriptEntry::AgentText { text })
-        .into_iter()
+#[derive(Clone, Copy)]
+enum Said {
+    Text,
+    Thought,
 }
 
-fn flushed_thought(
+fn flushed(
     stream: &mut Stream,
     secrets: &[String],
+    said: Said,
 ) -> impl Iterator<Item = TranscriptEntry> {
     let text = stream.flush(secrets);
     (!text.is_empty())
-        .then_some(TranscriptEntry::AgentThought { text })
+        .then_some(match said {
+            Said::Text => TranscriptEntry::AgentText { text },
+            Said::Thought => TranscriptEntry::AgentThought { text },
+        })
         .into_iter()
 }
 
@@ -297,6 +342,19 @@ fn redact_entry(entry: TranscriptEntry, secrets: &[String]) -> TranscriptEntry {
             tool_call,
             title: title.as_deref().map(r),
             allowed,
+        },
+        TranscriptEntry::Subagent {
+            id,
+            title,
+            description,
+        } => TranscriptEntry::Subagent {
+            id,
+            title: title.as_deref().map(r),
+            description: description.as_deref().map(r),
+        },
+        TranscriptEntry::FromSubagent { subagent, entry } => TranscriptEntry::FromSubagent {
+            subagent,
+            entry: Box::new(redact_entry(*entry, secrets)),
         },
     }
 }
@@ -398,6 +456,43 @@ mod tests {
             text: "next".into(),
         });
         assert_eq!(texts(&flushed), "sk-li", "and shown when the text ends");
+    }
+
+    #[test]
+    fn a_secret_split_while_a_sub_agent_speaks_is_still_redacted() {
+        let file = TempFile::new("lanes");
+        let mut transcript = Transcript::create(&file.0, secrets()).unwrap();
+        let helper = |text: &str| TranscriptEntry::FromSubagent {
+            subagent: "helper".into(),
+            entry: Box::new(TranscriptEntry::AgentText { text: text.into() }),
+        };
+        let own = |text: &str| TranscriptEntry::AgentText { text: text.into() };
+        let mut shown = Vec::new();
+        for entry in [
+            own("the key is sk-li"),
+            helper("mine is hun"),
+            own("ve-0123456789."),
+            helper("ter22."),
+        ] {
+            shown.extend(transcript.record(entry));
+        }
+        shown.extend(transcript.flush());
+        assert_eq!(texts(&shown), "the key is [redacted].");
+        let helper_said: String = shown
+            .iter()
+            .filter_map(|(_, entry)| match entry {
+                TranscriptEntry::FromSubagent { subagent, entry } if subagent == "helper" => {
+                    match &**entry {
+                        TranscriptEntry::AgentText { text } => Some(text.clone()),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(helper_said, "mine is [redacted].");
+        let stored = std::fs::read_to_string(&file.0).unwrap();
+        assert!(!stored.contains("0123456789") && !stored.contains("hunter22"));
     }
 
     #[test]
