@@ -1,6 +1,6 @@
 # 0044 Snapshots in a repository of their own
 
-Status: accepted, 2026-12-04
+Status: accepted, 2026-12-04. Where snapshots keep their objects is changed by 0059.
 
 ## Context
 

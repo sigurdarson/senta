@@ -202,6 +202,16 @@ impl Sessions {
                     continue;
                 };
                 let kept = store.kept(&record.id).map_err(|e| e.to_string())?;
+                // Histories started before decision 0059 borrowed the project's objects; they stop
+                // now, while the project is still there.
+                match snapshots.keep_own_history(&record.id, &copy.path) {
+                    Ok(true) => eprintln!(
+                        "daemon: session {} now keeps its own snapshot history",
+                        record.id
+                    ),
+                    Ok(false) => {}
+                    Err(reason) => eprintln!("daemon: session {}: {reason}", record.id),
+                }
                 let taken: Vec<Snapshot> = snapshots
                     .list(&record.id, &copy.path)?
                     .into_iter()
@@ -398,6 +408,7 @@ impl Sessions {
                 label,
             )
         };
+        project_there(&project)?;
         let at_copy = from_copy.clone();
         let at = blocking(move || Copies::commit_of(&at_copy).map_err(|e| e.to_string())).await?;
         let from = ForkFrom {
@@ -856,6 +867,7 @@ impl Sessions {
                 name,
             )
         };
+        project_there(&project)?;
         let snapshots = Arc::clone(&self.snapshots);
         let gh = self.gh.clone();
         let (id, at, title, body) = (
@@ -1578,6 +1590,17 @@ fn status(status: ToolCallStatus) -> ToolStatus {
 }
 
 /// The transcript entry for what an agent reported, if it is one a person needs to see.
+/// Whether the project a session was made from is still where it was, which promoting and forking
+/// need (decision 0059).
+fn project_there(project: impl AsRef<Path>) -> Result<(), String> {
+    let project = project.as_ref();
+    if project.exists() {
+        Ok(())
+    } else {
+        Err(variations::project_gone(project))
+    }
+}
+
 fn entry(update: SessionUpdate) -> Option<TranscriptEntry> {
     match update {
         SessionUpdate::AgentMessageChunk(chunk) => {
@@ -1605,6 +1628,19 @@ fn entry(update: SessionUpdate) -> Option<TranscriptEntry> {
 mod tests {
     use super::*;
     use agents::acp::{ToolCall, ToolCallUpdate, ToolCallUpdateFields};
+
+    #[test]
+    fn promoting_or_forking_from_a_project_that_is_gone_says_so() {
+        let gone = std::env::temp_dir().join(format!("senta-gone-{}", std::process::id()));
+        assert_eq!(
+            project_there(&gone),
+            Err(format!(
+                "The project this session was made from is no longer at {}.",
+                gone.display()
+            ))
+        );
+        assert_eq!(project_there(std::env::temp_dir()), Ok(()));
+    }
 
     #[test]
     fn agent_reports_become_transcript_entries() {

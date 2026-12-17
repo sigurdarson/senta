@@ -1,9 +1,10 @@
 //! Snapshots of a copy, so any agent turn can be undone (decision 0044).
 //!
 //! Each copy's snapshots are commits in a small repository of their own, in the daemon's data folder,
-//! whose working tree is the copy. That repository borrows the project's objects through git's
-//! alternates, so unchanged files are never stored twice, and it writes nothing into the project: no
-//! ref, commit or object of the project's own repository changes. History is linear. Restoring an
+//! whose working tree is the copy. It writes nothing into the project: no ref, commit or object of
+//! the project's own repository changes. It starts from the project's objects, through git's
+//! alternates, and then packs the ones its first snapshot needs and stops borrowing, so its history
+//! outlives the project being moved or deleted (decision 0059). History is linear. Restoring an
 //! earlier snapshot first snapshots the present, so a restore can itself be undone.
 //!
 //! A snapshot holds what git would track in the copy. Files the project ignores, such as dependencies
@@ -99,7 +100,51 @@ impl Snapshots {
         self.dir.join(format!("{copy_id}.git"))
     }
 
+    fn alternates(&self, copy_id: &str) -> PathBuf {
+        self.repository(copy_id)
+            .join("objects")
+            .join("info")
+            .join("alternates")
+    }
+
+    /// Why a copy's history cannot be read, if it still borrows from a project that is gone.
+    fn borrowed_from_missing(&self, copy_id: &str) -> Option<String> {
+        let borrowed = std::fs::read_to_string(self.alternates(copy_id)).ok()?;
+        let objects = Path::new(borrowed.lines().next()?.trim());
+        (!objects.exists()).then(|| project_gone(&project_of(objects)))
+    }
+
+    /// Makes a copy's history its own: packs every object it uses, including those borrowed from
+    /// the project, and stops borrowing. Returns whether there was anything to do. Histories started
+    /// before decision 0059 borrowed for good; this moves them over once.
+    ///
+    /// # Errors
+    /// If the project it borrows from is gone, or the objects cannot be packed.
+    pub fn keep_own_history(&self, copy_id: &str, copy: &Path) -> Result<bool, String> {
+        let alternates = self.alternates(copy_id);
+        if !alternates.exists() {
+            return Ok(false);
+        }
+        if let Some(gone) = self.borrowed_from_missing(copy_id) {
+            return Err(gone);
+        }
+        // Without `-l`, objects borrowed through the alternates are packed too.
+        self.git(copy_id, copy, &["repack", "-a", "-d", "-q"])?;
+        std::fs::remove_file(&alternates)
+            .map_err(|e| format!("could not remove {}: {e}", alternates.display()))?;
+        Ok(true)
+    }
+
     fn git(&self, copy_id: &str, copy: &Path, args: &[&str]) -> Result<String, String> {
+        if let Some(gone) = self.borrowed_from_missing(copy_id) {
+            return Err(gone);
+        }
+        self.git_anyway(copy_id, copy, args)
+    }
+
+    /// Runs git on a copy's history even if it borrows from a project that is gone, for what needs
+    /// only its own commits, such as listing them.
+    fn git_anyway(&self, copy_id: &str, copy: &Path, args: &[&str]) -> Result<String, String> {
         let git_dir = format!("--git-dir={}", self.repository(copy_id).display());
         let work_tree = format!("--work-tree={}", copy.display());
         let mut all: Vec<&str> = SETTINGS.to_vec();
@@ -126,7 +171,7 @@ impl Snapshots {
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],
         )?;
         let objects = Path::new(common.trim()).join("objects");
-        let alternates = repository.join("objects").join("info").join("alternates");
+        let alternates = self.alternates(copy_id);
         std::fs::write(&alternates, format!("{}\n", objects.display()))
             .map_err(|e| format!("could not write {}: {e}", alternates.display()))?;
         let info = repository.join("info");
@@ -137,8 +182,11 @@ impl Snapshots {
         // Starting from the copy's commit means only files that differ from it are stored.
         let base = git::run(copy, &["rev-parse", "HEAD"])?;
         self.git(copy_id, copy, &["read-tree", base.trim()])?;
-        self.take(copy_id, copy, label, true)?
-            .ok_or_else(|| "the first snapshot was not made".to_owned())
+        let first = self
+            .take(copy_id, copy, label, true)?
+            .ok_or_else(|| "the first snapshot was not made".to_owned())?;
+        self.keep_own_history(copy_id, copy)?;
+        Ok(first)
     }
 
     /// Takes a snapshot of the copy, labelled `label`. Returns `None` if nothing changed since the
@@ -192,12 +240,12 @@ impl Snapshots {
     /// If the history cannot be read.
     pub fn list(&self, copy_id: &str, copy: &Path) -> Result<Vec<Snapshot>, String> {
         if self
-            .git(copy_id, copy, &["rev-parse", "--verify", "--quiet", BRANCH])
+            .git_anyway(copy_id, copy, &["rev-parse", "--verify", "--quiet", BRANCH])
             .is_err()
         {
             return Ok(vec![]);
         }
-        let log = self.git(
+        let log = self.git_anyway(
             copy_id,
             copy,
             &["log", "--reverse", "--format=%H %s", BRANCH],
@@ -394,6 +442,25 @@ impl Snapshots {
             }
         }
         Ok(removed)
+    }
+}
+
+/// What to say when the project a session was made from is no longer where it was.
+#[must_use]
+pub fn project_gone(project: &Path) -> String {
+    format!(
+        "The project this session was made from is no longer at {}.",
+        project.display()
+    )
+}
+
+/// The project whose objects are at `objects`: the folder holding its `.git`, or a bare
+/// repository itself.
+fn project_of(objects: &Path) -> PathBuf {
+    let git_dir = objects.parent().unwrap_or(objects);
+    match git_dir.file_name() {
+        Some(name) if name == ".git" => git_dir.parent().unwrap_or(git_dir).to_path_buf(),
+        _ => git_dir.to_path_buf(),
     }
 }
 
@@ -730,6 +797,91 @@ mod tests {
             s.copy.join(".env").exists() && s.copy.join("node_modules").join("dep.js").exists()
         );
         assert!(!s.copy.join("work.txt").exists());
+    }
+
+    /// Deletes the project, as a person might by accident, leaving the copy and its history.
+    fn delete_project(s: &Setup) {
+        std::fs::remove_dir_all(&s.repo).unwrap();
+    }
+
+    #[test]
+    fn the_history_outlives_the_project_it_was_made_from() {
+        let s = setup("outlives-project");
+        let start = s.snapshots.start(&s.id, &s.copy, "start").unwrap();
+        std::fs::write(s.copy.join("README.md"), "changed\n").unwrap();
+        let turn = s
+            .snapshots
+            .snapshot(&s.id, &s.copy, "turn 1")
+            .unwrap()
+            .unwrap();
+        delete_project(&s);
+        let changes = s
+            .snapshots
+            .changes(&s.id, &s.copy, &start.id, &turn.id)
+            .unwrap();
+        assert_eq!(changes.len(), 1);
+        assert!(changes[0].patch.contains("-test") && changes[0].patch.contains("+changed"));
+        std::fs::remove_file(s.copy.join("keep.txt")).unwrap();
+        s.snapshots
+            .restore(&s.id, &s.copy, &start.id, "before", "after")
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(s.copy.join("README.md")).unwrap(),
+            "test\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(s.copy.join("keep.txt")).unwrap(),
+            "keep\n"
+        );
+    }
+
+    #[test]
+    fn a_history_that_still_borrows_moves_over_once() {
+        let s = setup("moves-over");
+        let start = s.snapshots.start(&s.id, &s.copy, "start").unwrap();
+        // As a history started before decision 0059 was: borrowing, without the project's objects.
+        let objects = s.repo.join(".git").join("objects");
+        std::fs::write(
+            s.snapshots.alternates(&s.id),
+            format!("{}\n", objects.display()),
+        )
+        .unwrap();
+        s.snapshots
+            .git(&s.id, &s.copy, &["repack", "-a", "-d", "-l", "-q"])
+            .unwrap();
+        assert!(s.snapshots.keep_own_history(&s.id, &s.copy).unwrap());
+        assert!(
+            !s.snapshots.keep_own_history(&s.id, &s.copy).unwrap(),
+            "only once"
+        );
+        delete_project(&s);
+        assert_eq!(
+            files_in(&s, &start.id),
+            [".gitignore", "README.md", "keep.txt"]
+        );
+    }
+
+    #[test]
+    fn a_history_borrowing_from_a_project_that_is_gone_says_so() {
+        let s = setup("project-gone");
+        let start = s.snapshots.start(&s.id, &s.copy, "start").unwrap();
+        let gone = s.dir.path().join("deleted").join(".git").join("objects");
+        std::fs::write(
+            s.snapshots.alternates(&s.id),
+            format!("{}\n", gone.display()),
+        )
+        .unwrap();
+        let said = project_gone(&s.dir.path().join("deleted"));
+        assert_eq!(
+            s.snapshots.changes(&s.id, &s.copy, &start.id, &start.id),
+            Err(said.clone())
+        );
+        assert_eq!(s.snapshots.keep_own_history(&s.id, &s.copy), Err(said));
+        assert_eq!(
+            s.snapshots.list(&s.id, &s.copy).unwrap(),
+            [start],
+            "its snapshots are still listed"
+        );
     }
 
     #[test]
