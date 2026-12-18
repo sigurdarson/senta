@@ -364,6 +364,13 @@ fn delegate(session: &SessionId, text: &str) {
         SessionUpdate::ToolCall(ToolCall::new("read-1", "Read notes.md").kind(ToolKind::Read)),
     );
     update(
+        &reader,
+        SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+            "read-1",
+            ToolCallUpdateFields::new().status(ToolCallStatus::Completed),
+        )),
+    );
+    update(
         &helper,
         SessionUpdate::SubagentUpdate(SubagentUpdate::new(reader).state(idle())),
     );

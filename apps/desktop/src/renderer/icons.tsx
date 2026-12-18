@@ -31,18 +31,6 @@ function Icon({
   );
 }
 
-export function BranchIcon({ size }: { size?: IconSize | undefined }) {
-  return (
-    <Icon size={size}>
-      <circle cx="6" cy="5" r="2" />
-      <circle cx="6" cy="19" r="2" />
-      <circle cx="18" cy="7" r="2" />
-      <path d="M6 7v10" />
-      <path d="M18 9c0 5-12 3-12 8" />
-    </Icon>
-  );
-}
-
 export function PlusIcon({ size }: { size?: IconSize | undefined }) {
   return (
     <Icon size={size}>
@@ -118,5 +106,23 @@ export function StopIcon({ size }: { size?: IconSize | undefined }) {
     >
       <rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" />
     </svg>
+  );
+}
+
+export function SidebarIcon({ size }: { size?: IconSize | undefined }) {
+  return (
+    <Icon size={size}>
+      <rect x="3" y="4" width="18" height="16" rx="3" />
+      <path d="M9 4v16" />
+    </Icon>
+  );
+}
+
+export function ComposeIcon({ size }: { size?: IconSize | undefined }) {
+  return (
+    <Icon size={size}>
+      <path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6" />
+      <path d="M17.5 3.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4z" />
+    </Icon>
   );
 }

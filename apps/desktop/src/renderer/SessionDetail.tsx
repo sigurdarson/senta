@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import type {
   Session,
+  Subagent,
   TerminalInfo,
   TranscriptEntry,
   TurnOutcome,
@@ -14,17 +15,28 @@ import { isPreviewUrl, type Bridge } from "../bridge.ts";
 import { blocks } from "./blocks.ts";
 import { Conversation } from "./Conversation.tsx";
 import type { Client } from "./client.ts";
-import { baseName, sessionLabel, sessionState } from "./sessions.ts";
+import {
+  baseName,
+  sessionLabel,
+  sessionState,
+  subagentLabel,
+} from "./sessions.ts";
+import type { Selection } from "./Sidebar.tsx";
 
 export function SessionDetail({
   client,
   session,
+  subagent,
+  onSelect,
   transcript,
   outcome,
   terminals,
 }: {
   client: Client;
   session: Session;
+  /** The sub-agent whose work is shown instead of the session's own, if one is chosen. */
+  subagent: Subagent | undefined;
+  onSelect: (selection: Selection) => void;
   transcript: readonly (TranscriptEntry | undefined)[] | undefined;
   outcome: TurnOutcome | undefined;
   terminals: readonly TerminalInfo[];
@@ -54,7 +66,12 @@ export function SessionDetail({
 
   return (
     <section className="centre" aria-label="Session">
-      <TitleRow client={client} session={session} />
+      <TitleRow
+        client={client}
+        session={session}
+        subagent={subagent}
+        onSelect={onSelect}
+      />
       <nav className="tabs" aria-label="Tabs">
         <button
           className={shown === undefined ? "tab chosen" : "tab"}
@@ -113,10 +130,15 @@ export function SessionDetail({
       <div className="body">
         {shown === undefined ? (
           <Conversation
+            key={subagent?.id ?? "own"}
             client={client}
             session={session}
-            blocks={blocks(transcript ?? [])}
+            subagent={subagent}
+            blocks={blocks(transcript ?? [], subagent?.id)}
             outcome={outcome}
+            onOpenSubagent={(id) => {
+              onSelect({ session: session.id, subagent: id });
+            }}
           />
         ) : (
           <TerminalView key={shown.id} client={client} terminal={shown.id} />
@@ -127,7 +149,17 @@ export function SessionDetail({
   );
 }
 
-function TitleRow({ client, session }: { client: Client; session: Session }) {
+function TitleRow({
+  client,
+  session,
+  subagent,
+  onSelect,
+}: {
+  client: Client;
+  session: Session;
+  subagent: Subagent | undefined;
+  onSelect: (selection: Selection) => void;
+}) {
   // Discarding removes the session's copy and all its work, so it takes a second click.
   const [menu, setMenu] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -137,12 +169,33 @@ function TitleRow({ client, session }: { client: Client; session: Session }) {
       <span className="title-dim" aria-hidden>
         ›
       </span>
-      <span className="title-main">{sessionLabel(session)}</span>
-      <span className="title-dim">
-        {session.forkedFrom === null
-          ? `from ${session.base}`
-          : `forked from ${session.forkedFrom.slice(0, 6)}`}
-      </span>
+      {subagent === undefined ? (
+        <>
+          <span className="title-main">{sessionLabel(session)}</span>
+          <span className="title-dim">
+            {session.forkedFrom === null
+              ? `from ${session.base}`
+              : `forked from ${session.forkedFrom.slice(0, 6)}`}
+          </span>
+        </>
+      ) : (
+        <>
+          <button
+            className="crumb"
+            title="Back to the session"
+            onClick={() => {
+              onSelect({ session: session.id });
+            }}
+          >
+            {sessionLabel(session)}
+          </button>
+          <span className="title-dim" aria-hidden>
+            ›
+          </span>
+          <span className="title-main">{subagentLabel(subagent)}</span>
+          <span className="title-dim">sub-agent</span>
+        </>
+      )}
       <span className="spacer" />
       <span className="menu-anchor">
         <button

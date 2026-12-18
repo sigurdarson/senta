@@ -288,6 +288,10 @@ textarea:focus {
   background: var(--danger);
 }
 
+.dot.blocked {
+  background: var(--blocked);
+}
+
 @keyframes pulse {
   0%,
   100% {
@@ -298,36 +302,38 @@ textarea:focus {
   }
 }
 
-/* Left column. Its top two bars line up with the centre's title row and tab strip. */
+/* Left column (decision 0060): a bar to hide it and start a session, the projects, and a foot. */
 .sidebar {
   display: grid;
-  grid-template-rows: calc(var(--bar) * 2) minmax(0, 1fr) var(--bar);
+  grid-template-rows: var(--bar) minmax(0, 1fr) var(--bar);
   min-height: 0;
+  min-width: 0;
   background: var(--paper);
 }
 
 .side-top {
-  display: grid;
-  grid-template-rows: var(--bar) var(--bar);
-  border-bottom: 1px solid var(--rule);
-}
-
-.side-title {
   display: flex;
   align-items: center;
-  padding: 0 var(--space-2);
+  gap: var(--space-half);
+  padding: 0 var(--space-1);
 }
 
 .wordmark {
+  margin: 0 var(--space-1);
   color: var(--ink-faint);
   font-weight: 600;
 }
 
-/* With the title bar hidden (macOS), the window's buttons sit here and the bars drag the window. */
-[data-frame="inset"] .side-title,
+/* With the title bar hidden (macOS), the window's buttons sit at the top left and the bars drag the
+   window. */
+[data-frame="inset"] .side-top,
 [data-frame="inset"] .title-row,
 [data-frame="inset"] .panel-head {
   -webkit-app-region: drag;
+}
+
+[data-frame="inset"] .side-top {
+  padding-left: calc(var(--space-5) * 2);
 }
 
 [data-frame="inset"] .wordmark {
@@ -340,30 +346,32 @@ textarea:focus {
   -webkit-app-region: no-drag;
 }
 
-.side-actions {
-  display: flex;
-  align-items: center;
-  padding: 0 var(--space-1);
+/* A hidden sidebar leaves a button to bring it back, where it was. */
+.window.without-sidebar {
+  grid-template-columns: 0 minmax(0, 1fr) var(--panel);
 }
 
-.nav {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  width: 100%;
-  height: var(--control);
-  padding: 0 var(--space-1);
-  background: none;
-  border: none;
-  text-align: left;
+.without-sidebar .sidebar {
+  visibility: hidden;
 }
 
-.nav:hover {
-  background: var(--hover);
+.show-sidebar {
+  position: fixed;
+  top: calc((var(--bar) - var(--control)) / 2);
+  left: var(--space-1);
+  z-index: 5;
 }
 
-.nav .icon {
-  color: var(--ink-dim);
+[data-frame="inset"] .show-sidebar {
+  left: calc(var(--space-5) * 2);
+}
+
+.without-sidebar .title-row {
+  padding-left: calc(var(--space-1) + var(--control) + var(--space-1));
+}
+
+[data-frame="inset"] .without-sidebar .title-row {
+  padding-left: calc(var(--space-5) * 2 + var(--control) + var(--space-1));
 }
 
 .side-list {
@@ -382,40 +390,65 @@ textarea:focus {
   padding: 0 var(--space-1);
 }
 
-.workspace-head {
-  position: relative;
-  display: flex;
-  align-items: center;
-  height: var(--control);
-}
-
-.workspace-toggle {
+/* Every row is 28 high. A session's name lines up with its project's, past the project's tile. */
+.side-row {
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  flex: 1;
-  min-width: 0;
+  width: 100%;
   height: var(--control);
   padding: 0 var(--space-1);
   background: none;
   border: none;
-  font-weight: 500;
+  color: var(--ink-dim);
   text-align: left;
 }
 
-.workspace-toggle:hover {
+.side-row:hover:not(:disabled) {
   background: var(--hover);
 }
 
-.workspace-tools {
-  position: absolute;
-  right: var(--space-half);
-  display: none;
-  gap: var(--space-half);
+.side-row.chosen {
+  background: var(--selected);
+  color: var(--ink);
 }
 
-.workspace-head:hover .workspace-tools {
-  display: flex;
+.side-row.project {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.side-row.session {
+  padding-left: var(--space-4);
+}
+
+.project-head {
+  position: relative;
+}
+
+.project-new {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: none;
+}
+
+.project-head:hover .project-new {
+  display: inline-grid;
+}
+
+.side-tree {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* Sub-agents hang off a line under their session's name, each a step further in than the one that
+   started it. */
+.side-tree.nested {
+  margin-left: var(--space-4);
+  padding-left: var(--space-half);
+  border-left: 1px solid var(--rule-strong);
 }
 
 .count {
@@ -437,75 +470,9 @@ textarea:focus {
   flex: none;
 }
 
-/* The branch line: a 2-pixel trunk centred under the workspace's tile, 16 pixels in, from the
-   tile's bottom edge, with each worktree curving off it at the middle of its row. The last one ends
-   the line. */
-.worktrees {
-  list-style: none;
-  margin: 0 0 var(--space-1);
-  padding: 0;
-}
-
-.worktrees li {
-  position: relative;
-  padding-left: var(--space-4);
-}
-
-.worktrees li::before {
-  content: "";
-  position: absolute;
-  left: calc(var(--space-2) - 1px);
-  top: calc((var(--control) - var(--space-2)) / -2);
-  width: var(--space-1);
-  height: calc(50% + (var(--control) - var(--space-2)) / 2 + 1px);
-  border-left: 2px solid var(--rule-strong);
-  border-bottom: 2px solid var(--rule-strong);
-  border-bottom-left-radius: var(--radius);
-}
-
-.worktrees li + li::before {
-  top: 0;
-  height: calc(50% + 1px);
-}
-
-.worktrees li:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  left: calc(var(--space-2) - 1px);
-  top: 50%;
-  bottom: 0;
-  border-left: 2px solid var(--rule-strong);
-}
-
-.worktree {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  width: 100%;
-  height: var(--control);
-  padding: 0 var(--space-1);
-  background: none;
-  border: none;
-  color: var(--ink-dim);
-  text-align: left;
-}
-
-.worktree .icon {
-  color: var(--ink-faint);
-}
-
-.worktree:hover {
-  background: var(--hover);
-}
-
-.worktree.chosen {
-  background: var(--selected);
-  color: var(--ink);
-  font-weight: 500;
-}
-
 .label {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -556,6 +523,21 @@ textarea:focus {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* The session's name, as a way back from one of its sub-agents. */
+.crumb {
+  height: auto;
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--ink-dim);
+  font-weight: 500;
+}
+
+.crumb:hover:not(:disabled) {
+  background: none;
+  color: var(--ink);
 }
 
 .title-dim {
@@ -862,6 +844,16 @@ textarea:focus {
 
 .ending.failed {
   color: var(--danger);
+}
+
+.composer-note {
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-meta);
+  text-align: center;
+}
+
+.subagent-line {
+  max-width: 100%;
 }
 
 .composer-wrap {

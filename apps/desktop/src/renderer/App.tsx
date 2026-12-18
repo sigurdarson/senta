@@ -4,34 +4,55 @@
 import { useState, useSyncExternalStore, type SubmitEvent } from "react";
 import type { Bridge } from "../bridge.ts";
 import type { Client } from "./client.ts";
-import { CrossIcon } from "./icons.tsx";
+import { CrossIcon, SidebarIcon } from "./icons.tsx";
 import { notices, type Notice } from "./notices.ts";
 import { RightPanel } from "./RightPanel.tsx";
 import { SessionDetail } from "./SessionDetail.tsx";
-import { Sidebar } from "./Sidebar.tsx";
+import { Sidebar, type Selection } from "./Sidebar.tsx";
 import type { Connection } from "./view.ts";
 
 export function App({ client, api }: { client: Client; api: Bridge }) {
   const view = useSyncExternalStore(client.subscribe, client.getSnapshot);
   // What is shown is the page's own concern, not state worth keeping (decision 0001).
-  const [selected, setSelected] = useState<string | undefined>(undefined);
+  const [selected, setSelected] = useState<Selection | undefined>(undefined);
+  const [sidebar, setSidebar] = useState(true);
   // Starting a session: false, or the project to start it in, or "" for any.
   const [starting, setStarting] = useState<string | false>(false);
   const [dismissed, setDismissed] = useState<ReadonlySet<number>>(new Set());
   const shownNotices = notices(view.problems, dismissed);
-  const current = view.sessions.find((session) => session.id === selected);
+  const current = view.sessions.find(
+    (session) => session.id === selected?.session,
+  );
+  const subagent = current?.subagents.find(
+    (one) => one.id === selected?.subagent,
+  );
   const startNew = (project?: string): void => {
     setStarting(project ?? "");
   };
   return (
-    <div className="window">
+    <div className={sidebar ? "window" : "window without-sidebar"}>
       <Sidebar
         sessions={view.sessions}
         selected={selected}
         connection={view.connection}
         onSelect={setSelected}
         onNew={startNew}
+        onHide={() => {
+          setSidebar(false);
+        }}
       />
+      {!sidebar && (
+        <button
+          className="icon-button show-sidebar"
+          aria-label="Show the sidebar"
+          title="Show the sidebar"
+          onClick={() => {
+            setSidebar(true);
+          }}
+        >
+          <SidebarIcon />
+        </button>
+      )}
       {current === undefined ? (
         <Welcome
           connection={view.connection}
@@ -45,6 +66,8 @@ export function App({ client, api }: { client: Client; api: Bridge }) {
             key={current.id}
             client={client}
             session={current}
+            subagent={subagent}
+            onSelect={setSelected}
             transcript={view.transcripts[current.id]}
             outcome={view.outcomes[current.id]}
             terminals={view.terminals.filter(
