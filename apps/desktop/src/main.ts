@@ -14,6 +14,8 @@ import {
   BrowserWindow,
   dialog,
   ipcMain,
+  nativeTheme,
+  shell,
   net,
   protocol,
   session,
@@ -23,9 +25,15 @@ import {
   type ClientMessage,
   type DaemonReady,
 } from "@senta/protocol";
-import { CHANNELS, isConnectionStatus, isPageError } from "./bridge.ts";
+import {
+  CHANNELS,
+  isConnectionStatus,
+  isPageError,
+  isPreviewUrl,
+  isPullRequestUrl,
+} from "./bridge.ts";
 import { describeError, startErrorReporting } from "./error-reporting.ts";
-import { executableName } from "./platform.ts";
+import { executableName, windowFrame } from "./platform.ts";
 
 const SCHEME = "app";
 const SMOKE_TEST = process.argv.includes("--smoke-test");
@@ -56,7 +64,16 @@ if (SMOKE_TEST) {
     );
     process.exit(1);
   }
-  app.setPath("userData", smokeTestData);
+}
+// Where the app and its daemon keep their data: a smoke test's temporary folder, a folder given with
+// --data-dir= to try something without touching the real sessions, or the system's usual place.
+const dataDir =
+  smokeTestData ??
+  process.argv
+    .find((arg) => arg.startsWith("--data-dir="))
+    ?.slice("--data-dir=".length);
+if (dataDir !== undefined) {
+  app.setPath("userData", dataDir);
 }
 const reporter = startErrorReporting();
 
@@ -92,11 +109,9 @@ let stopping = false;
  * cases look the same from here.
  */
 function startDaemon(): { process: Daemon; ready: Promise<DaemonReady> } {
-  // A smoke test's daemon keeps its data in the smoke test's temporary folder, never the real one.
+  // A daemon for a given data folder keeps its data there, never in the real one.
   const dataArgs =
-    smokeTestData === undefined
-      ? []
-      : ["--data-dir", join(smokeTestData, "daemon")];
+    dataDir === undefined ? [] : ["--data-dir", join(dataDir, "daemon")];
   // Detached, so it keeps running when this app quits and is not stopped with it by a terminal.
   // Its output is not kept: nothing here would read it once the app has quit, and a write to a
   // closed pipe would fail. A smoke test shows it, and stops the daemon before it exits.
@@ -207,6 +222,12 @@ function lockDown(window: BrowserWindow): void {
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event) => {
     event.preventDefault();
+  });
+  // A preview's frame may move between its own pages, and nowhere else (decision 0050).
+  window.webContents.on("will-frame-navigate", (event) => {
+    if (!event.isMainFrame && !isPreviewUrl(event.url)) {
+      event.preventDefault();
+    }
   });
   // Electron grants every permission request unless told otherwise. Nothing is needed yet.
   session.defaultSession.setPermissionRequestHandler(
@@ -360,9 +381,15 @@ async function main(): Promise<void> {
     });
   }
 
+  const frame = windowFrame();
   const window = new BrowserWindow({
-    width: 960,
-    height: 640,
+    width: 1280,
+    height: 800,
+    minWidth: 900,
+    minHeight: 560,
+    // The page's paper, light or dark as the system is, so the window never flashes the other.
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#080706" : "#f5f4f2",
+    ...frame.options,
     show: !SMOKE_TEST,
     webPreferences: {
       preload: join(appRoot, "dist", "preload.cjs"),
@@ -372,6 +399,17 @@ async function main(): Promise<void> {
     },
   });
   lockDown(window);
+  // The page may open a preview or a pull request in the browser, and nothing else.
+  ipcMain.on(CHANNELS.preview, (_event, url: unknown) => {
+    if (typeof url === "string" && isPreviewUrl(url)) {
+      void shell.openExternal(url);
+    }
+  });
+  ipcMain.on(CHANNELS.pullRequest, (_event, url: unknown) => {
+    if (typeof url === "string" && isPullRequestUrl(url)) {
+      void shell.openExternal(url);
+    }
+  });
   // The only file system access the page gets: a folder the person chose themselves.
   ipcMain.handle(CHANNELS.folder, async () => {
     const chosen = await dialog.showOpenDialog(window, {
@@ -379,7 +417,10 @@ async function main(): Promise<void> {
     });
     return chosen.canceled ? undefined : chosen.filePaths[0];
   });
-  await window.loadURL(`${SCHEME}://renderer/index.html`);
+  // The page lays itself out for the frame it has: room for the traffic lights, or none.
+  await window.loadURL(
+    `${SCHEME}://renderer/index.html${frame.inset ? "?frame=inset" : ""}`,
+  );
   phase("page loaded");
 }
 

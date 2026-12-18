@@ -35,6 +35,11 @@ window.addEventListener("unhandledrejection", (event) => {
   );
 });
 
+// With the title bar hidden, the sidebar makes room for the window's buttons (see platform.ts).
+if (new URLSearchParams(location.search).get("frame") === "inset") {
+  document.documentElement.dataset["frame"] = "inset";
+}
+
 const api = window.senta;
 const client = new Client();
 const root = document.getElementById("root");

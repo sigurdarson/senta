@@ -4,17 +4,18 @@
 //! which token. It outlives the interface that started it (decision 0041): one daemon runs per data
 //! folder, and starting another while it runs prints the running one's line and exits. It stops when
 //! a client asks it to, or once it has had no client and no agent turn running for a while, so it
-//! never runs on unnoticed. Stopping stops every agent it started.
+//! never runs on unnoticed. Stopping stops every agent it started, and so does the operating system
+//! asking it to stop.
 
 mod handshake;
 mod instance;
 mod platform;
 mod reports;
 mod sessions;
+mod terminals;
 mod token;
 mod transcript;
 
-use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -55,13 +56,15 @@ async fn main() -> ExitCode {
 /// The command line. `--reports-dir <folder>` is where panic reports go. `--data-dir <folder>` is where
 /// the daemon keeps its state and copies, defaulting to the platform's app-data folder.
 /// `--idle-stop-ms <milliseconds>` replaces the idle period, for tests. `--agent <name>=<program>`
-/// adds an agent or replaces one, and may be repeated; tests use it for the fake agent.
+/// adds an agent or replaces one, and may be repeated; tests use it for the fake agent. `--gh <word>`
+/// replaces the GitHub command-line tool with a program, and each further `--gh` adds an argument
+/// to it; tests use it for a stand-in.
 #[derive(Debug, PartialEq, Eq)]
 struct Options {
     reports_dir: Option<PathBuf>,
     data_dir: Option<PathBuf>,
     idle_stop: Duration,
-    agents: BTreeMap<String, Vec<String>>,
+    programs: sessions::Programs,
 }
 
 impl Default for Options {
@@ -70,26 +73,39 @@ impl Default for Options {
             reports_dir: None,
             data_dir: None,
             idle_stop: IDLE_STOP,
-            agents: sessions::default_agents(),
+            programs: sessions::Programs::default(),
         }
     }
 }
 
 fn options(mut args: impl Iterator<Item = OsString>) -> Result<Options, String> {
     let mut options = Options::default();
+    let mut gh: Option<Vec<String>> = None;
     while let Some(arg) = args.next() {
         let name = arg.to_string_lossy();
-        if !["--reports-dir", "--data-dir", "--idle-stop-ms", "--agent"].contains(&&*name) {
+        if ![
+            "--reports-dir",
+            "--data-dir",
+            "--idle-stop-ms",
+            "--agent",
+            "--gh",
+        ]
+        .contains(&&*name)
+        {
             return Err(format!("unknown argument {name}"));
         }
         let value = args.next().ok_or_else(|| format!("{name} needs a value"))?;
-        if name == "--agent" {
+        if name == "--gh" {
+            gh.get_or_insert_with(Vec::new)
+                .push(value.to_string_lossy().into_owned());
+        } else if name == "--agent" {
             let (agent, program) = value
                 .to_str()
                 .and_then(|text| text.split_once('='))
                 .filter(|(agent, program)| !agent.is_empty() && !program.is_empty())
                 .ok_or_else(|| format!("{name} needs <name>=<program>"))?;
             options
+                .programs
                 .agents
                 .insert(agent.to_owned(), vec![program.to_owned()]);
         } else if name == "--idle-stop-ms" {
@@ -103,6 +119,9 @@ fn options(mut args: impl Iterator<Item = OsString>) -> Result<Options, String> 
         } else {
             options.data_dir = Some(PathBuf::from(value));
         }
+    }
+    if let Some(gh) = gh {
+        options.programs.gh = gh;
     }
     Ok(options)
 }
@@ -190,10 +209,11 @@ async fn run() -> Result<(), String> {
         token,
         sessions: Sessions::new(
             store,
+            data_dir.join("state.sqlite"),
             data_dir.join("copies"),
             snapshots,
             transcripts_dir,
-            options.agents,
+            options.programs,
             Arc::clone(&holds),
         ),
         holds,
@@ -206,6 +226,7 @@ async fn run() -> Result<(), String> {
     tokio::select! {
         () = accept_connections(listener, Arc::clone(&shared)) => {}
         () = shared.stop.notified() => eprintln!("daemon: stopping, as a client asked"),
+        () = platform::termination() => eprintln!("daemon: stopping, as the system asked"),
         () = idle(shared.holds.subscribe(), options.idle_stop) => {
             eprintln!("daemon: stopping, idle for {} ms", options.idle_stop.as_millis());
         }
@@ -380,86 +401,180 @@ fn handle(
     message: ClientMessage,
     replies: &mpsc::UnboundedSender<DaemonMessage>,
 ) {
-    let fail = |request: u32, reason: String| {
-        let _ = replies.send(DaemonMessage::Failed { request, reason });
+    let sessions = Arc::clone(&shared.sessions);
+    let answer = |request: u32, result: Result<Option<DaemonMessage>, String>| {
+        let reply = match result {
+            Ok(reply) => reply,
+            Err(reason) => Some(DaemonMessage::Failed { request, reason }),
+        };
+        if let Some(reply) = reply {
+            let _ = replies.send(reply);
+        }
     };
     match message {
         ClientMessage::Hello { .. } => {}
         ClientMessage::Stop => shared.stop.notify_one(),
+        ClientMessage::Prompt {
+            request,
+            session,
+            text,
+        } => answer(request, sessions.prompt(&session, text).map(|()| None)),
+        ClientMessage::Cancel { request, session } => {
+            answer(request, sessions.cancel(&session).map(|()| None));
+        }
+        ClientMessage::StartPreview { request, session } => {
+            answer(request, sessions.start_preview(&session).map(|()| None));
+        }
+        ClientMessage::TerminalInput { terminal, data } => {
+            // Typing into a terminal that just closed needs no answer.
+            let _ = sessions.terminals().input(&terminal, data);
+        }
+        ClientMessage::ResizeTerminal {
+            terminal,
+            cols,
+            rows,
+        } => {
+            let _ = sessions.terminals().resize(&terminal, cols, rows);
+        }
+        ClientMessage::AttachTerminal { request, terminal } => answer(
+            request,
+            sessions.terminals().attach(&terminal).map(|data| {
+                Some(DaemonMessage::TerminalAttached {
+                    request,
+                    terminal,
+                    data,
+                })
+            }),
+        ),
+        ClientMessage::History { request, session } => answer(
+            request,
+            sessions.history(&session).map(|entries| {
+                Some(DaemonMessage::History {
+                    request,
+                    session,
+                    entries,
+                })
+            }),
+        ),
+        later => {
+            let replies = replies.clone();
+            tokio::spawn(async move {
+                if let Some((request, result)) = carry_out(&sessions, later).await {
+                    let reply = match result {
+                        Ok(reply) => reply,
+                        Err(reason) => Some(DaemonMessage::Failed { request, reason }),
+                    };
+                    if let Some(reply) = reply {
+                        let _ = replies.send(reply);
+                    }
+                }
+            });
+        }
+    }
+}
+
+/// Carries out a request that takes a while. Returns its number and what to answer, if anything.
+async fn carry_out(
+    sessions: &Arc<Sessions>,
+    message: ClientMessage,
+) -> Option<(u32, Result<Option<DaemonMessage>, String>)> {
+    let none = |result: Result<(), String>| result.map(|()| None);
+    Some(match message {
         ClientMessage::StartSession {
             request,
             project,
             base,
             agent,
-        } => {
-            let sessions = Arc::clone(&shared.sessions);
-            let replies = replies.clone();
-            tokio::spawn(async move {
-                if let Err(reason) = sessions.start(request, project, base, agent).await {
-                    let _ = replies.send(DaemonMessage::Failed { request, reason });
-                }
-            });
+        } => (
+            request,
+            none(sessions.start(request, project, base, agent).await),
+        ),
+        ClientMessage::StopPreview { request, session } => {
+            (request, none(sessions.stop_preview(&session).await))
         }
-        ClientMessage::Prompt {
+        ClientMessage::Changes {
             request,
             session,
-            text,
+            from,
+            to,
         } => {
-            if let Err(reason) = shared.sessions.prompt(&session, text) {
-                fail(request, reason);
-            }
-        }
-        ClientMessage::Cancel { request, session } => {
-            if let Err(reason) = shared.sessions.cancel(&session) {
-                fail(request, reason);
-            }
-        }
-        ClientMessage::History { request, session } => {
-            let _ = replies.send(match shared.sessions.history(&session) {
-                Ok(entries) => DaemonMessage::History {
-                    request,
-                    session,
-                    entries,
-                },
-                Err(reason) => DaemonMessage::Failed { request, reason },
-            });
+            let result = sessions.changes(&session, &from, &to).await;
+            (
+                request,
+                result.map(|files| {
+                    Some(DaemonMessage::Changes {
+                        request,
+                        session,
+                        from,
+                        to,
+                        files,
+                    })
+                }),
+            )
         }
         ClientMessage::Fork {
             request,
             session,
             snapshot,
-        } => {
-            let sessions = Arc::clone(&shared.sessions);
-            let replies = replies.clone();
-            tokio::spawn(async move {
-                if let Err(reason) = sessions.fork(request, &session, &snapshot).await {
-                    let _ = replies.send(DaemonMessage::Failed { request, reason });
-                }
-            });
-        }
+        } => (
+            request,
+            none(sessions.fork(request, &session, &snapshot).await),
+        ),
         ClientMessage::Restore {
             request,
             session,
             snapshot,
-        } => {
-            let sessions = Arc::clone(&shared.sessions);
-            let replies = replies.clone();
-            tokio::spawn(async move {
-                if let Err(reason) = sessions.restore(&session, &snapshot).await {
-                    let _ = replies.send(DaemonMessage::Failed { request, reason });
-                }
-            });
-        }
+        } => (request, none(sessions.restore(&session, &snapshot).await)),
         ClientMessage::Discard { request, session } => {
-            let sessions = Arc::clone(&shared.sessions);
-            let replies = replies.clone();
-            tokio::spawn(async move {
-                if let Err(reason) = sessions.discard(&session).await {
-                    let _ = replies.send(DaemonMessage::Failed { request, reason });
-                }
-            });
+            (request, none(sessions.discard(&session).await))
         }
-    }
+        ClientMessage::Keep {
+            request,
+            session,
+            snapshot,
+            name,
+        } => (
+            request,
+            none(sessions.keep(&session, snapshot, &name).await),
+        ),
+        ClientMessage::Unkeep {
+            request,
+            session,
+            snapshot,
+        } => (request, none(sessions.unkeep(&session, &snapshot).await)),
+        ClientMessage::Promote {
+            request,
+            session,
+            snapshot,
+            title,
+            body,
+        } => (
+            request,
+            none(sessions.promote(&session, &snapshot, &title, &body).await),
+        ),
+        ClientMessage::OpenTerminal {
+            request,
+            session,
+            cols,
+            rows,
+        } => (
+            request,
+            none(sessions.open_terminal(request, &session, cols, rows).await),
+        ),
+        ClientMessage::CloseTerminal { request, terminal } => {
+            sessions.terminals().close(&terminal).await;
+            (request, Ok(None))
+        }
+        ClientMessage::Hello { .. }
+        | ClientMessage::Stop
+        | ClientMessage::Prompt { .. }
+        | ClientMessage::Cancel { .. }
+        | ClientMessage::StartPreview { .. }
+        | ClientMessage::TerminalInput { .. }
+        | ClientMessage::ResizeTerminal { .. }
+        | ClientMessage::AttachTerminal { .. }
+        | ClientMessage::History { .. } => return None,
+    })
 }
 
 #[cfg(test)]
@@ -490,19 +605,29 @@ mod tests {
                 reports_dir: Some(PathBuf::from("reports")),
                 data_dir: Some(PathBuf::from("data")),
                 idle_stop: Duration::from_millis(250),
-                agents: sessions::default_agents(),
+                programs: sessions::Programs::default(),
             }
         );
+    }
+
+    #[test]
+    fn replaces_the_github_tool_with_a_program_and_its_arguments() {
+        let parsed = options(args(&["--gh", "node", "--gh", "fake-gh.mjs"])).unwrap();
+        assert_eq!(parsed.programs.gh, ["node", "fake-gh.mjs"]);
+        assert_eq!(Options::default().programs.gh, ["gh"]);
     }
 
     #[test]
     fn adds_or_replaces_agents() {
         let parsed = options(args(&["--agent", "fake=/bin/fake", "--agent", "claude=/x"])).unwrap();
         assert_eq!(
-            parsed.agents.get("fake"),
+            parsed.programs.agents.get("fake"),
             Some(&vec!["/bin/fake".to_owned()])
         );
-        assert_eq!(parsed.agents.get("claude"), Some(&vec!["/x".to_owned()]));
+        assert_eq!(
+            parsed.programs.agents.get("claude"),
+            Some(&vec!["/x".to_owned()])
+        );
         for bad in ["fake", "=/bin/fake", "fake="] {
             assert!(options(args(&["--agent", bad])).is_err(), "{bad}");
         }

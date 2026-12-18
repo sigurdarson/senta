@@ -17,6 +17,9 @@ agent-client-protocol-schema = { version = "=1.22.0", default-features = false }
 agents = { path = "crates/agents" }
 futures-util = { version = "=0.3.34", default-features = false, features = ["sink"] }
 getrandom = "=0.4.3"
+# Pseudo-terminals on macOS, Linux and Windows (ConPTY), which need unsafe code we may not write
+# ourselves (decision 0052).
+portable-pty = "=0.9.0"
 process-wrap = { version = "=11.0.0", default-features = false, features = ["std", "process-group", "job-object", "kill-on-drop"] }
 protocol = { path = "crates/protocol" }
 rustix = { version = "=1.1.6", features = ["process"] }
@@ -25,7 +28,7 @@ variations = { path = "crates/variations" }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 sysinfo = { version = "=0.40.5", default-features = false, features = ["system"] }
-tokio = { version = "=1.54.1", features = ["rt", "macros", "net", "io-std", "io-util", "sync", "time"] }
+tokio = { version = "=1.54.1", features = ["rt", "macros", "net", "io-std", "io-util", "signal", "sync", "time"] }
 tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"] }
 ts-rs = "=12.0.1"
 

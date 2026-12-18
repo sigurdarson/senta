@@ -65,6 +65,65 @@ pub enum ClientMessage {
     Cancel { request: u32, session: String },
     /// Stops the session's agent and removes its copy, with everything in it.
     Discard { request: u32, session: String },
+    /// Runs the project in a session's copy, so it can be seen as it is now. Its progress arrives as
+    /// `sessionChanged`, with the session's preview.
+    StartPreview { request: u32, session: String },
+    /// Stops a session's preview.
+    StopPreview { request: u32, session: String },
+    /// Asks what changed in a session's copy from one of its snapshots to another, file by file.
+    /// Answered by `changes`, to this client only.
+    Changes {
+        request: u32,
+        session: String,
+        from: String,
+        to: String,
+    },
+    /// Opens a terminal in a session's copy, `cols` by `rows` characters (decision 0052). Answered
+    /// by `terminalOpened`, to every client.
+    OpenTerminal {
+        request: u32,
+        session: String,
+        cols: u16,
+        rows: u16,
+    },
+    /// What was typed into a terminal.
+    TerminalInput { terminal: String, data: String },
+    /// A terminal's new size, as its window changed.
+    ResizeTerminal {
+        terminal: String,
+        cols: u16,
+        rows: u16,
+    },
+    /// Asks for what a terminal printed recently, to show it from where it is now. Answered by
+    /// `terminalAttached`, to this client only.
+    AttachTerminal { request: u32, terminal: String },
+    /// Closes a terminal, stopping what runs in it.
+    CloseTerminal { request: u32, terminal: String },
+    /// Marks one of a session's snapshots as a point worth keeping, under `name`, or renames it.
+    /// Without a snapshot, the copy as it is now is snapshotted and kept. Answered by
+    /// `sessionChanged`.
+    Keep {
+        request: u32,
+        session: String,
+        snapshot: Option<String>,
+        name: String,
+    },
+    /// Promotes a kept point: its files become one commit on a new branch in the project, pushed,
+    /// with a pull request titled `title` (decision 0054). Answered by `sessionChanged` once the
+    /// pull request is open, or by `failed`.
+    Promote {
+        request: u32,
+        session: String,
+        snapshot: String,
+        title: String,
+        body: String,
+    },
+    /// Takes the mark off a kept point. The snapshot itself stays.
+    Unkeep {
+        request: u32,
+        session: String,
+        snapshot: String,
+    },
     /// Asks for a session's transcript so far, redacted. Answered by `history`.
     History { request: u32, session: String },
     /// Starts a new session from one of a session's snapshots: a new copy holding that snapshot's
@@ -102,7 +161,24 @@ pub enum DaemonMessage {
     State {
         agents: Vec<String>,
         sessions: Vec<Session>,
+        terminals: Vec<TerminalInfo>,
     },
+    /// A terminal opened. Sent to every client; `request` is the one that asked for it.
+    TerminalOpened {
+        request: u32,
+        terminal: TerminalInfo,
+    },
+    /// What a terminal printed. Sent to every client. Not redacted, and never stored (decision
+    /// 0052).
+    TerminalOutput { terminal: String, data: String },
+    /// What a terminal printed recently, so it can be shown from where it is now.
+    TerminalAttached {
+        request: u32,
+        terminal: String,
+        data: String,
+    },
+    /// A terminal closed: asked to, or its shell exited. Sent to every client.
+    TerminalClosed { terminal: String, session: String },
     /// A request could not be carried out. Sent only to the client that made it.
     Failed { request: u32, reason: String },
     /// A session started. Sent to every client; `request` is the one that asked for it.
@@ -130,10 +206,26 @@ pub enum DaemonMessage {
     SessionEnded { session: String, reason: String },
     /// A session's agent started or stopped. Sent to every client.
     SessionChanged { session: Session },
+    /// What changed between two of a session's snapshots, redacted (decision 0051).
+    Changes {
+        request: u32,
+        session: String,
+        from: String,
+        to: String,
+        files: Vec<FileChange>,
+    },
     /// A session's copy was snapshotted. Sent to every client.
     Snapshot { session: String, snapshot: Snapshot },
     /// A session's copy was put back as it was at `snapshot`. Sent to every client.
     Restored { session: String, snapshot: String },
+}
+
+/// A terminal, in a session's copy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalInfo {
+    pub id: String,
+    pub session: String,
 }
 
 /// A snapshot of a session's copy, taken after a turn or around a restore (decision 0044).
@@ -142,6 +234,18 @@ pub enum DaemonMessage {
 pub struct Snapshot {
     pub id: String,
     pub label: String,
+    /// The person's name for it, if they marked it as a point worth keeping (decision 0053).
+    pub kept: Option<String>,
+    /// Where it was promoted to, if it was (decision 0054).
+    pub promoted: Option<Promoted>,
+}
+
+/// A kept point's promotion: its branch, pushed, and its pull request once one is open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Promoted {
+    pub branch: String,
+    pub url: Option<String>,
 }
 
 /// A running agent session, in its own copy of a project.
@@ -159,8 +263,87 @@ pub struct Session {
     pub active: bool,
     /// The session it was forked from, if it was.
     pub forked_from: Option<String>,
+    /// What it is about, in a few words: the agent's own title for it, or the start of its first
+    /// prompt until the agent gives one. Redacted.
+    pub title: Option<String>,
+    /// Whether the project runs in its copy, to be seen (decision 0049).
+    pub preview: Preview,
+    /// The sub-agents its agent started, in the order they were announced (decision 0058).
+    pub subagents: Vec<Subagent>,
     /// Its snapshots, oldest first. The first is the copy as the session started.
     pub snapshots: Vec<Snapshot>,
+}
+
+/// A sub-agent: a child session the session's agent started and runs, such as one it delegated part
+/// of a task to (decision 0058).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Subagent {
+    pub id: String,
+    /// The sub-agent that started it, if a sub-agent did rather than the session's own agent.
+    pub parent: Option<String>,
+    /// What it is doing, in a few words, as its parent named it. Redacted.
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub state: SubagentState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SubagentState {
+    Working,
+    Idle,
+    /// Waiting for the person.
+    Blocked,
+    Unknown,
+}
+
+/// A session's preview: the project running in the session's copy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Preview {
+    Stopped,
+    /// Preparing and starting the project, which can take minutes on a first install.
+    Starting,
+    /// Answering at `url`, which only this machine can reach.
+    Running {
+        url: String,
+    },
+    /// It could not start, or it stopped on its own.
+    Failed {
+        reason: String,
+    },
+}
+
+/// One file's change between two snapshots.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FileChange {
+    pub path: String,
+    /// Where it was before, if it was renamed.
+    pub old_path: Option<String>,
+    pub kind: ChangeKind,
+    pub additions: u32,
+    pub deletions: u32,
+    /// Whether its content is not text, in which case it has no patch.
+    pub binary: bool,
+    /// The change as a unified diff, possibly cut short.
+    pub patch: String,
+    /// Whether the patch was cut short because the change is very large.
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ChangeKind {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
 }
 
 /// What happened in a session, as the person sees it.
@@ -189,12 +372,44 @@ pub enum TranscriptEntry {
         title: Option<String>,
         status: Option<ToolStatus>,
     },
+    /// A sub-agent was announced, or its title or description changed (decision 0058).
+    Subagent {
+        id: String,
+        title: Option<String>,
+        description: Option<String>,
+    },
+    /// Something a sub-agent did, as it would be recorded for the session's own agent.
+    FromSubagent {
+        subagent: String,
+        entry: Box<TranscriptEntry>,
+    },
     /// The agent asked for permission, and what the daemon answered (decision 0042).
     Permission {
         tool_call: String,
         title: Option<String>,
         allowed: bool,
     },
+    /// A turn ended, with what it changed if it changed anything (decision 0063).
+    TurnEnd { changes: Option<TurnChanges> },
+}
+
+/// What one turn changed: the snapshot before it, the one it took, and each file it touched.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnChanges {
+    pub from: String,
+    pub to: String,
+    pub files: Vec<ChangedFile>,
+}
+
+/// One file a turn changed, without its patch, which is asked for when it is read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedFile {
+    pub path: String,
+    pub kind: ChangeKind,
+    pub additions: u32,
+    pub deletions: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -251,7 +466,16 @@ pub fn typescript() -> String {
         RejectReason::decl(&cfg),
         Session::decl(&cfg),
         Snapshot::decl(&cfg),
+        Preview::decl(&cfg),
+        Subagent::decl(&cfg),
+        SubagentState::decl(&cfg),
+        TerminalInfo::decl(&cfg),
+        Promoted::decl(&cfg),
+        FileChange::decl(&cfg),
+        ChangeKind::decl(&cfg),
         TranscriptEntry::decl(&cfg),
+        TurnChanges::decl(&cfg),
+        ChangedFile::decl(&cfg),
         ToolStatus::decl(&cfg),
         TurnOutcome::decl(&cfg),
     ];

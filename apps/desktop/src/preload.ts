@@ -31,6 +31,12 @@ const bridge: Bridge = {
   reportError: (error: PageError) => {
     ipcRenderer.send(CHANNELS.error, error);
   },
+  openPreview: (url: string) => {
+    ipcRenderer.send(CHANNELS.preview, url);
+  },
+  openPullRequest: (url: string) => {
+    ipcRenderer.send(CHANNELS.pullRequest, url);
+  },
   chooseFolder: async (): Promise<string | undefined> => {
     const chosen: unknown = await ipcRenderer.invoke(CHANNELS.folder);
     return typeof chosen === "string" ? chosen : undefined;

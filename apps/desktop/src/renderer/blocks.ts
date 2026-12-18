@@ -1,7 +1,8 @@
 // A transcript as a person reads it: the agent's streamed parts joined into whole replies, and each
 // tool call shown once, as it stands now, with what the daemon answered when the agent asked to use it.
+// Each sub-agent's work is a transcript of its own, read from the same entries (decision 0058).
 
-import type { ToolStatus, TranscriptEntry } from "@senta/protocol";
+import type { ToolStatus, TranscriptEntry, TurnChanges } from "@senta/protocol";
 
 export type Block =
   | { readonly kind: "prompt"; readonly text: string }
@@ -19,15 +20,28 @@ export type Block =
       readonly kind: "permission";
       readonly title: string;
       readonly allowed: boolean;
-    };
+    }
+  | {
+      readonly kind: "subagent";
+      readonly id: string;
+      readonly title: string | null;
+      readonly description: string | null;
+    }
+  /** What a turn changed, where it ended (decision 0063). */
+  | { readonly kind: "changes"; readonly changes: TurnChanges };
 
-/** The blocks of a transcript, in order. Places not yet known are skipped. */
+/**
+ * The blocks of a transcript, in order: the session's own, or with `subagent`, that sub-agent's.
+ * Places not yet known are skipped.
+ */
 export function blocks(
   entries: readonly (TranscriptEntry | undefined)[],
+  subagent?: string,
 ): Block[] {
   const out: Block[] = [];
   const tools = new Map<string, number>();
-  for (const entry of entries) {
+  for (const recorded of entries) {
+    const entry = ofLane(recorded, subagent);
     if (entry === undefined) {
       continue;
     }
@@ -82,7 +96,33 @@ export function blocks(
         }
         break;
       }
+      case "subagent":
+        out.push({
+          kind: "subagent",
+          id: entry.id,
+          title: entry.title,
+          description: entry.description,
+        });
+        break;
+      case "turnEnd":
+        if (entry.changes !== null) {
+          out.push({ kind: "changes", changes: entry.changes });
+        }
+        break;
+      case "fromSubagent":
+        break;
     }
   }
   return out;
+}
+
+/** An entry as one agent's transcript holds it, or nothing if it is another agent's. */
+function ofLane(
+  entry: TranscriptEntry | undefined,
+  subagent: string | undefined,
+): TranscriptEntry | undefined {
+  if (entry?.type === "fromSubagent") {
+    return entry.subagent === subagent ? entry.entry : undefined;
+  }
+  return subagent === undefined ? entry : undefined;
 }
