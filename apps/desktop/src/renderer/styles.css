@@ -954,9 +954,10 @@ textarea:focus {
   padding: var(--space-1) var(--space-3) var(--space-2);
 }
 
+/* One row: the field, the agent and the send button, which stay at the bottom as the field grows. */
 .composer {
   display: flex;
-  flex-direction: column;
+  align-items: flex-end;
   gap: var(--space-1);
   max-width: var(--reading);
   margin: 0 auto;
@@ -971,21 +972,18 @@ textarea:focus {
 }
 
 .composer textarea {
+  flex: 1;
+  min-width: 0;
   max-height: calc(var(--space-5) * 6);
   padding: var(--space-half) 0;
   border: none;
   background: none;
+  line-height: var(--line);
   resize: none;
 }
 
 .composer textarea:focus {
   outline: none;
-}
-
-.composer-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
 }
 
 .chip {
