@@ -808,6 +808,9 @@ mod tests {
     fn the_history_outlives_the_project_it_was_made_from() {
         let s = setup("outlives-project");
         let start = s.snapshots.start(&s.id, &s.copy, "start").unwrap();
+        // As the copy was checked out, which on Windows may have CRLF line endings.
+        let readme = std::fs::read(s.copy.join("README.md")).unwrap();
+        let keep = std::fs::read(s.copy.join("keep.txt")).unwrap();
         std::fs::write(s.copy.join("README.md"), "changed\n").unwrap();
         let turn = s
             .snapshots
@@ -825,14 +828,8 @@ mod tests {
         s.snapshots
             .restore(&s.id, &s.copy, &start.id, "before", "after")
             .unwrap();
-        assert_eq!(
-            std::fs::read_to_string(s.copy.join("README.md")).unwrap(),
-            "test\n"
-        );
-        assert_eq!(
-            std::fs::read_to_string(s.copy.join("keep.txt")).unwrap(),
-            "keep\n"
-        );
+        assert_eq!(std::fs::read(s.copy.join("README.md")).unwrap(), readme);
+        assert_eq!(std::fs::read(s.copy.join("keep.txt")).unwrap(), keep);
     }
 
     #[test]
