@@ -1,5 +1,5 @@
-// The window: projects and sessions on the left, the chosen session's agent and terminals in the
-// middle, and its preview, changes and snapshots on the right (decision 0055).
+// The window: projects and sessions on the left, the chosen session's conversation in the middle,
+// and its changes, preview and terminals on the right (decisions 0055 and 0064).
 
 import {
   useEffect,
@@ -162,6 +162,9 @@ export function App({ client, api }: { client: Client; api: Bridge }) {
             changes={view.changes[current.id]}
             problems={view.problems}
             opened={opened?.session === current.id ? opened : undefined}
+            terminals={view.terminals.filter(
+              (terminal) => terminal.session === current.id,
+            )}
           />
         </>
       )}

@@ -524,7 +524,7 @@ textarea:focus {
 /* Centre column: title row, tab strip, body, status row. */
 .centre {
   display: grid;
-  grid-template-rows: var(--bar) var(--bar) minmax(0, 1fr) var(--bar);
+  grid-template-rows: var(--bar) minmax(0, 1fr) var(--bar);
   min-height: 0;
   min-width: 0;
   background: var(--paper);
@@ -1044,7 +1044,7 @@ textarea:focus {
   color: var(--ink-faint);
 }
 
-/* Right column: tabs, the next-step bar, the panel. */
+/* Right column: where the work stands, tabs, and the view chosen (decision 0064). */
 .right {
   display: flex;
   flex-direction: column;
@@ -1052,7 +1052,13 @@ textarea:focus {
   background: var(--paper);
 }
 
-.right > .panel {
+.right > .tabs {
+  flex: none;
+  height: var(--bar);
+}
+
+.right > .panel,
+.right > .body {
   flex: 1;
 }
 
@@ -1066,72 +1072,27 @@ textarea:focus {
   border-bottom: 1px solid var(--rule);
 }
 
-.panel-tab {
-  display: inline-flex;
-  align-items: center;
+/* Lined up with the centre's title row, like a version-control bar: the state, then actions. */
+.status-bar {
   gap: var(--space-1);
-  padding: 0 var(--space-1);
-  background: none;
-  border: 1px solid transparent;
-  color: var(--ink-dim);
-}
-
-.panel-tab.chosen {
-  background: var(--selected);
-  border-color: var(--rule-strong);
-  color: var(--ink);
-}
-
-.next-step {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: var(--bar);
   padding: 0 var(--space-1) 0 var(--space-2);
   font-size: var(--text-meta);
-  font-weight: 500;
 }
 
-.next-step span {
+.status-text {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
+  font-weight: 500;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.next-step.working {
-  background: color-mix(in srgb, var(--working) 8%, transparent);
-  border-bottom: 1px solid color-mix(in srgb, var(--working) 20%, transparent);
-  color: var(--working);
+.dot.kept {
+  background: var(--accent);
 }
 
-.next-step.blocked {
-  background: color-mix(in srgb, var(--blocked) 8%, transparent);
-  border-bottom: 1px solid color-mix(in srgb, var(--blocked) 20%, transparent);
-  color: var(--blocked);
-}
-
-.next-step.done {
-  background: color-mix(in srgb, var(--done) 8%, transparent);
-  border-bottom: 1px solid color-mix(in srgb, var(--done) 20%, transparent);
-  color: var(--done);
-}
-
-.next-step button {
-  height: var(--control);
-  padding: 0 var(--space-1);
-  border-radius: var(--radius-small);
-  color: var(--ink);
-  font-weight: 400;
-}
-
-.next-step button.solid {
-  color: var(--paper);
-}
-
-/* Each view of the right column: a bar of its own tools, lined up with the centre's tab strip,
-   over what it shows. */
+/* Each view of the right column: a bar of its own tools over what it shows. */
 .panel {
   display: grid;
   grid-template-rows: var(--bar) minmax(0, 1fr);
