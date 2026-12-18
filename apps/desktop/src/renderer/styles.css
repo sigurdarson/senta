@@ -105,8 +105,45 @@ body {
   overflow: hidden;
 }
 
-.window > * + * {
+.window > :not(:first-child, .resizer) {
   border-left: 1px solid var(--rule);
+}
+
+/* A handle over a column's edge, wide enough to grab, that shows a line while used (decision 0062). */
+.resizer {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  z-index: 6;
+  width: var(--space-1);
+  transform: translateX(-50%);
+  cursor: col-resize;
+  -webkit-app-region: no-drag;
+}
+
+.resizer.right {
+  transform: translateX(50%);
+}
+
+.resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: transparent;
+}
+
+.resizer:hover::after,
+.resizer:focus-visible::after,
+.resizer:active::after {
+  background: var(--accent);
+}
+
+.resizer:focus-visible {
+  outline: none;
 }
 
 h1,
@@ -347,10 +384,6 @@ textarea:focus {
 }
 
 /* A hidden sidebar leaves a button to bring it back, where it was. */
-.window.without-sidebar {
-  grid-template-columns: 0 minmax(0, 1fr) var(--panel);
-}
-
 .without-sidebar .sidebar {
   visibility: hidden;
 }
