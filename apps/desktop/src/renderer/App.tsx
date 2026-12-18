@@ -1,11 +1,24 @@
 // The window: projects and sessions on the left, the chosen session's agent and terminals in the
 // middle, and its preview, changes and snapshots on the right (decision 0055).
 
-import { useState, useSyncExternalStore, type SubmitEvent } from "react";
+import {
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type SubmitEvent,
+} from "react";
 import type { Bridge } from "../bridge.ts";
 import type { Client } from "./client.ts";
 import { CrossIcon, SidebarIcon } from "./icons.tsx";
+import {
+  PANEL,
+  SIDEBAR,
+  columnWidth,
+  fitColumns,
+  type Widths,
+} from "./layout.ts";
 import { notices, type Notice } from "./notices.ts";
+import { Resizer } from "./Resizer.tsx";
 import { RightPanel } from "./RightPanel.tsx";
 import { SessionDetail } from "./SessionDetail.tsx";
 import { Sidebar, type Selection } from "./Sidebar.tsx";
@@ -16,6 +29,39 @@ export function App({ client, api }: { client: Client; api: Bridge }) {
   // What is shown is the page's own concern, not state worth keeping (decision 0001).
   const [selected, setSelected] = useState<Selection | undefined>(undefined);
   const [sidebar, setSidebar] = useState(true);
+  // How wide the side columns are: the person's to set, kept while the app runs (decision 0062).
+  const [widths, setWidths] = useState<Widths>({
+    sidebar: SIDEBAR.initial,
+    panel: PANEL.initial,
+  });
+  const sidebarWidth = sidebar ? widths.sidebar : 0;
+  const resizeSidebar = (wanted: number): void => {
+    setWidths((was) => ({
+      ...was,
+      sidebar: columnWidth(wanted, SIDEBAR, window.innerWidth, was.panel),
+    }));
+  };
+  const resizePanel = (wanted: number): void => {
+    setWidths((was) => ({
+      ...was,
+      panel: columnWidth(
+        wanted,
+        PANEL,
+        window.innerWidth,
+        sidebar ? was.sidebar : 0,
+      ),
+    }));
+  };
+  // A smaller window takes room from the side columns before the conversation.
+  useEffect(() => {
+    const fit = (): void => {
+      setWidths((was) => fitColumns(was, window.innerWidth, sidebar));
+    };
+    window.addEventListener("resize", fit);
+    return () => {
+      window.removeEventListener("resize", fit);
+    };
+  }, [sidebar]);
   // Starting a session: false, or the project to start it in, or "" for any.
   const [starting, setStarting] = useState<string | false>(false);
   const [dismissed, setDismissed] = useState<ReadonlySet<number>>(new Set());
@@ -30,7 +76,12 @@ export function App({ client, api }: { client: Client; api: Bridge }) {
     setStarting(project ?? "");
   };
   return (
-    <div className={sidebar ? "window" : "window without-sidebar"}>
+    <div
+      className={sidebar ? "window" : "window without-sidebar"}
+      style={{
+        gridTemplateColumns: `${String(sidebarWidth)}px minmax(0, 1fr) ${String(widths.panel)}px`,
+      }}
+    >
       <Sidebar
         sessions={view.sessions}
         selected={selected}
@@ -41,6 +92,24 @@ export function App({ client, api }: { client: Client; api: Bridge }) {
           setSidebar(false);
         }}
       />
+      {sidebar && (
+        <Resizer
+          label="Resize the sidebar"
+          edge="left"
+          width={widths.sidebar}
+          limits={SIDEBAR}
+          onResize={resizeSidebar}
+        />
+      )}
+      {current !== undefined && (
+        <Resizer
+          label="Resize the right panel"
+          edge="right"
+          width={widths.panel}
+          limits={PANEL}
+          onResize={resizePanel}
+        />
+      )}
       {!sidebar && (
         <button
           className="icon-button show-sidebar"
@@ -48,6 +117,7 @@ export function App({ client, api }: { client: Client; api: Bridge }) {
           title="Show the sidebar"
           onClick={() => {
             setSidebar(true);
+            setWidths((was) => fitColumns(was, window.innerWidth, true));
           }}
         >
           <SidebarIcon />
