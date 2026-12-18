@@ -36,6 +36,10 @@ title: string | null,
  */
 preview: Preview, 
 /**
+ * The sub-agents its agent started, in the order they were announced (decision 0058).
+ */
+subagents: Array<Subagent>, 
+/**
  * Its snapshots, oldest first. The first is the copy as the session started.
  */
 snapshots: Array<Snapshot>, };
@@ -51,6 +55,18 @@ kept: string | null,
 promoted: Promoted | null, };
 
 export type Preview = { "type": "stopped" } | { "type": "starting" } | { "type": "running", url: string, } | { "type": "failed", reason: string, };
+
+export type Subagent = { id: string, 
+/**
+ * The sub-agent that started it, if a sub-agent did rather than the session's own agent.
+ */
+parent: string | null, 
+/**
+ * What it is doing, in a few words, as its parent named it. Redacted.
+ */
+title: string | null, description: string | null, state: SubagentState, };
+
+export type SubagentState = "working" | "idle" | "blocked" | "unknown";
 
 export type TerminalInfo = { id: string, session: string, };
 
@@ -76,7 +92,7 @@ truncated: boolean, };
 
 export type ChangeKind = "added" | "modified" | "deleted" | "renamed";
 
-export type TranscriptEntry = { "type": "prompt", text: string, } | { "type": "agentText", text: string, } | { "type": "agentThought", text: string, } | { "type": "toolCall", id: string, title: string, status: ToolStatus, } | { "type": "toolCallUpdate", id: string, title: string | null, status: ToolStatus | null, } | { "type": "permission", toolCall: string, title: string | null, allowed: boolean, };
+export type TranscriptEntry = { "type": "prompt", text: string, } | { "type": "agentText", text: string, } | { "type": "agentThought", text: string, } | { "type": "toolCall", id: string, title: string, status: ToolStatus, } | { "type": "toolCallUpdate", id: string, title: string | null, status: ToolStatus | null, } | { "type": "subagent", id: string, title: string | null, description: string | null, } | { "type": "fromSubagent", subagent: string, entry: TranscriptEntry, } | { "type": "permission", toolCall: string, title: string | null, allowed: boolean, };
 
 export type ToolStatus = "pending" | "inProgress" | "completed" | "failed";
 

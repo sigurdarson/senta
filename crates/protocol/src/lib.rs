@@ -268,8 +268,34 @@ pub struct Session {
     pub title: Option<String>,
     /// Whether the project runs in its copy, to be seen (decision 0049).
     pub preview: Preview,
+    /// The sub-agents its agent started, in the order they were announced (decision 0058).
+    pub subagents: Vec<Subagent>,
     /// Its snapshots, oldest first. The first is the copy as the session started.
     pub snapshots: Vec<Snapshot>,
+}
+
+/// A sub-agent: a child session the session's agent started and runs, such as one it delegated part
+/// of a task to (decision 0058).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Subagent {
+    pub id: String,
+    /// The sub-agent that started it, if a sub-agent did rather than the session's own agent.
+    pub parent: Option<String>,
+    /// What it is doing, in a few words, as its parent named it. Redacted.
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub state: SubagentState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SubagentState {
+    Working,
+    Idle,
+    /// Waiting for the person.
+    Blocked,
+    Unknown,
 }
 
 /// A session's preview: the project running in the session's copy.
@@ -346,6 +372,17 @@ pub enum TranscriptEntry {
         title: Option<String>,
         status: Option<ToolStatus>,
     },
+    /// A sub-agent was announced, or its title or description changed (decision 0058).
+    Subagent {
+        id: String,
+        title: Option<String>,
+        description: Option<String>,
+    },
+    /// Something a sub-agent did, as it would be recorded for the session's own agent.
+    FromSubagent {
+        subagent: String,
+        entry: Box<TranscriptEntry>,
+    },
     /// The agent asked for permission, and what the daemon answered (decision 0042).
     Permission {
         tool_call: String,
@@ -409,6 +446,8 @@ pub fn typescript() -> String {
         Session::decl(&cfg),
         Snapshot::decl(&cfg),
         Preview::decl(&cfg),
+        Subagent::decl(&cfg),
+        SubagentState::decl(&cfg),
         TerminalInfo::decl(&cfg),
         Promoted::decl(&cfg),
         FileChange::decl(&cfg),

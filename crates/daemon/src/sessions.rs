@@ -23,15 +23,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use agents::acp::{
-    AgentNotification, AgentRequest, AgentResponse, CancelNotification, ClientRequest,
-    ClientResponse, ContentBlock, ContentChunk, Error as AcpError, InitializeRequest,
-    LoadSessionRequest, NewSessionRequest, PromptRequest, RequestPermissionOutcome,
-    ResumeSessionRequest, SessionId, SessionUpdate, StopReason, TextContent, ToolCallStatus,
+    AgentNotification, AgentRequest, AgentResponse, CancelNotification, ClientCapabilities,
+    ClientRequest, ClientResponse, ContentBlock, ContentChunk, Error as AcpError,
+    InitializeRequest, LoadSessionRequest, NewSessionRequest, PromptRequest,
+    RequestPermissionOutcome, ResumeSessionRequest, SessionId, SessionUpdate, StateUpdate,
+    StopReason, SubagentCapabilities, SubagentUpdate, TextContent, ToolCallStatus,
 };
 use agents::{Incoming, Link, MaybeUndefined, ProtocolVersion, permission};
 use protocol::{
-    ChangeKind, DaemonMessage, FileChange, Preview, Promoted, Session, Snapshot, ToolStatus,
-    TranscriptEntry, TurnOutcome,
+    ChangeKind, DaemonMessage, FileChange, Preview, Promoted, Session, Snapshot, Subagent,
+    SubagentState, ToolStatus, TranscriptEntry, TurnOutcome,
 };
 use tokio::sync::{broadcast, mpsc, watch};
 use variations::{
@@ -229,15 +230,17 @@ impl Sessions {
                     .collect();
                 let secrets = secrets_for(Path::new(&record.project), &copy.path);
                 let path = transcript::path(&transcripts_dir, &record.id);
+                let subagents =
+                    transcript::read(&path).map_or_else(|_| vec![], |entries| announced(&entries));
                 let transcript = Transcript::open(&path, secrets)?;
-                loaded.push((record, copy.path, taken, transcript));
+                loaded.push((record, copy.path, taken, transcript, subagents));
             }
             Ok(loaded)
         })
         .await?;
         let count = loaded.len();
         let mut live = lock(&self.live);
-        for (record, copy, taken, transcript) in loaded {
+        for (record, copy, taken, transcript, subagents) in loaded {
             let info = Session {
                 id: record.id.clone(),
                 agent: record.agent,
@@ -249,6 +252,7 @@ impl Sessions {
                 title: record.title,
                 preview: Preview::Stopped,
                 snapshots: taken,
+                subagents,
             };
             live.insert(
                 record.id,
@@ -488,6 +492,7 @@ impl Sessions {
             title: None,
             preview: Preview::Stopped,
             snapshots: taken.into_iter().map(snapshot).collect(),
+            subagents: vec![],
         };
         lock(&self.live).insert(
             copy.id,
@@ -937,17 +942,9 @@ impl Sessions {
 
     /// Names a session, in a few words on one line, records it, and tells every client.
     fn retitle(&self, session: &str, title: &str) {
-        let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ");
-        let title: String = if title.chars().count() > MAX_TITLE {
-            let mut cut: String = title.chars().take(MAX_TITLE - 1).collect();
-            cut.push('…');
-            cut
-        } else {
-            title
-        };
-        if title.is_empty() {
+        let Some(title) = tidy_title(title) else {
             return;
-        }
+        };
         {
             let mut live = lock(&self.live);
             let Some(found) = live.get_mut(session) else {
@@ -960,6 +957,87 @@ impl Sessions {
         }
         if let Err(error) = lock(&self.store).set_session_title(session, &title) {
             eprintln!("daemon: could not record a session's title: {error}");
+        }
+        self.changed(session);
+    }
+
+    /// The sub-agent an agent's session belongs to, or none if it is the session's own.
+    fn lane(&self, session: &str, agent_session: &str) -> Option<String> {
+        lock(&self.live).get(session).and_then(|found| {
+            found
+                .info
+                .subagents
+                .iter()
+                .any(|subagent| subagent.id == agent_session)
+                .then(|| agent_session.to_owned())
+        })
+    }
+
+    /// Records a sub-agent the agent started, or what changed about one. `parent` is the sub-agent
+    /// that started it, if it was not the session's own agent (decision 0058).
+    fn subagent(
+        &self,
+        session: &str,
+        transcript: &Mutex<Transcript>,
+        parent: Option<String>,
+        update: SubagentUpdate,
+    ) {
+        let id = update.session_id.to_string();
+        let (title, description) = {
+            let transcript = lock(transcript);
+            let said = |value: MaybeUndefined<String>| match value {
+                MaybeUndefined::Value(text) => Some(tidy_title(&transcript.redact(&text))),
+                MaybeUndefined::Null => Some(None),
+                MaybeUndefined::Undefined => None,
+            };
+            (said(update.title), said(update.description))
+        };
+        let state = match update.state {
+            MaybeUndefined::Value(state) => Some(subagent_state(&state)),
+            MaybeUndefined::Null | MaybeUndefined::Undefined => None,
+        };
+        let announced = {
+            let mut live = lock(&self.live);
+            let Some(found) = live.get_mut(session) else {
+                return;
+            };
+            let subagents = &mut found.info.subagents;
+            let index = subagents
+                .iter()
+                .position(|subagent| subagent.id == id)
+                .unwrap_or_else(|| {
+                    subagents.push(Subagent {
+                        id: id.clone(),
+                        parent: parent.clone(),
+                        title: None,
+                        description: None,
+                        state: SubagentState::Working,
+                    });
+                    subagents.len() - 1
+                });
+            let subagent = &mut subagents[index];
+            let before = (subagent.title.clone(), subagent.description.clone());
+            if let Some(title) = title {
+                subagent.title = title;
+            }
+            if let Some(description) = description {
+                subagent.description = description;
+            }
+            if let Some(state) = state {
+                subagent.state = state;
+            }
+            let fresh = index + 1 == subagents.len() && before == (None, None);
+            let subagent = &subagents[index];
+            (fresh || before != (subagent.title.clone(), subagent.description.clone())).then(|| {
+                TranscriptEntry::Subagent {
+                    id: subagent.id.clone(),
+                    title: subagent.title.clone(),
+                    description: subagent.description.clone(),
+                }
+            })
+        };
+        if let Some(entry) = announced {
+            self.emit(session, transcript, from(parent, entry));
         }
         self.changed(session);
     }
@@ -1327,14 +1405,18 @@ impl Sessions {
                     let allowed = permission::judge(&asked, &copy) == permission::Verdict::Allow
                         && matches!(answer.outcome, RequestPermissionOutcome::Selected(_));
                     link.respond(&id, Ok(ClientResponse::RequestPermissionResponse(answer)));
+                    let lane = self.lane(&session, &asked.session_id.to_string());
                     self.emit(
                         &session,
                         &transcript,
-                        TranscriptEntry::Permission {
-                            tool_call: asked.tool_call.tool_call_id.to_string(),
-                            title: asked.tool_call.fields.title.clone(),
-                            allowed,
-                        },
+                        from(
+                            lane,
+                            TranscriptEntry::Permission {
+                                tool_call: asked.tool_call.tool_call_id.to_string(),
+                                title: asked.tool_call.fields.title.clone(),
+                                allowed,
+                            },
+                        ),
                     );
                 }
                 // No other capability is offered, so the agent should not ask for one.
@@ -1342,16 +1424,26 @@ impl Sessions {
                     link.respond(&id, Err(AcpError::method_not_found()));
                 }
                 Incoming::Notification(AgentNotification::SessionNotification(notification)) => {
-                    if let SessionUpdate::SessionInfoUpdate(info) = &notification.update {
+                    // A sub-agent reports on its own session, over the same connection
+                    // (decision 0058).
+                    let lane = self.lane(&session, &notification.session_id.to_string());
+                    match notification.update {
                         // The agent's own name for what the session is about (decision 0055).
-                        if let MaybeUndefined::Value(title) = &info.title {
-                            let title = lock(&transcript).redact(title);
-                            self.retitle(&session, &title);
+                        SessionUpdate::SessionInfoUpdate(info) if lane.is_none() => {
+                            if let MaybeUndefined::Value(title) = &info.title {
+                                let title = lock(&transcript).redact(title);
+                                self.retitle(&session, &title);
+                            }
                         }
-                    } else if !replaying.load(Ordering::SeqCst)
-                        && let Some(entry) = entry(notification.update)
-                    {
-                        self.emit(&session, &transcript, entry);
+                        _ if replaying.load(Ordering::SeqCst) => {}
+                        SessionUpdate::SubagentUpdate(update) => {
+                            self.subagent(&session, &transcript, lane, update);
+                        }
+                        update => {
+                            if let Some(entry) = entry(update) {
+                                self.emit(&session, &transcript, from(lane, entry));
+                            }
+                        }
                     }
                 }
                 Incoming::Notification(_) => {}
@@ -1368,6 +1460,10 @@ impl Sessions {
                     .is_some_and(|agent| Arc::ptr_eq(&agent.tree, &tree));
                 if ours {
                     found.info.active = false;
+                    // With its agent gone, none of its sub-agents is working any more.
+                    for subagent in &mut found.info.subagents {
+                        subagent.state = SubagentState::Idle;
+                    }
                     found.agent.take()
                 } else {
                     None
@@ -1515,7 +1611,12 @@ async fn open(
     resume: Option<String>,
     replaying: &AtomicBool,
 ) -> Result<(SessionId, bool), String> {
-    let initialize = ClientRequest::InitializeRequest(InitializeRequest::new(ProtocolVersion::V1));
+    // Sub-agents are offered so an agent reports each as its own session, rather than mixing their
+    // work into its own (decision 0058).
+    let initialize = ClientRequest::InitializeRequest(
+        InitializeRequest::new(ProtocolVersion::V1)
+            .client_capabilities(ClientCapabilities::new().subagents(SubagentCapabilities::new())),
+    );
     let capabilities = match link.request(initialize).await {
         Ok(AgentResponse::InitializeResponse(response))
             if response.protocol_version == ProtocolVersion::V1 =>
@@ -1638,7 +1739,6 @@ fn status(status: ToolCallStatus) -> ToolStatus {
     }
 }
 
-/// The transcript entry for what an agent reported, if it is one a person needs to see.
 /// Whether the project a session was made from is still where it was, which promoting and forking
 /// need (decision 0059).
 fn project_there(project: impl AsRef<Path>) -> Result<(), String> {
@@ -1650,6 +1750,73 @@ fn project_there(project: impl AsRef<Path>) -> Result<(), String> {
     }
 }
 
+/// An entry as it is recorded: the session's own, or one of its sub-agents'.
+fn from(lane: Option<String>, entry: TranscriptEntry) -> TranscriptEntry {
+    match lane {
+        Some(subagent) => TranscriptEntry::FromSubagent {
+            subagent,
+            entry: Box::new(entry),
+        },
+        None => entry,
+    }
+}
+
+/// The sub-agents announced in a transcript, as a session loads. None is working any more, since no
+/// agent runs when a session loads.
+fn announced(entries: &[TranscriptEntry]) -> Vec<Subagent> {
+    let mut subagents: Vec<Subagent> = Vec::new();
+    for entry in entries {
+        let (parent, announced) = match entry {
+            TranscriptEntry::FromSubagent { subagent, entry } => (Some(subagent), &**entry),
+            other => (None, other),
+        };
+        let TranscriptEntry::Subagent {
+            id,
+            title,
+            description,
+        } = announced
+        else {
+            continue;
+        };
+        if let Some(known) = subagents.iter_mut().find(|known| &known.id == id) {
+            known.title.clone_from(title);
+            known.description.clone_from(description);
+        } else {
+            subagents.push(Subagent {
+                id: id.clone(),
+                parent: parent.cloned(),
+                title: title.clone(),
+                description: description.clone(),
+                state: SubagentState::Idle,
+            });
+        }
+    }
+    subagents
+}
+
+fn subagent_state(state: &StateUpdate) -> SubagentState {
+    match state {
+        StateUpdate::Running(_) => SubagentState::Working,
+        StateUpdate::Idle(_) => SubagentState::Idle,
+        StateUpdate::RequiresAction(_) => SubagentState::Blocked,
+        _ => SubagentState::Unknown,
+    }
+}
+
+/// A title on one line, cut to a length that fits, or none if nothing is left.
+fn tidy_title(title: &str) -> Option<String> {
+    let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let title: String = if title.chars().count() > MAX_TITLE {
+        let mut cut: String = title.chars().take(MAX_TITLE - 1).collect();
+        cut.push('…');
+        cut
+    } else {
+        title
+    };
+    (!title.is_empty()).then_some(title)
+}
+
+/// The transcript entry for what an agent reported, if it is one a person needs to see.
 fn entry(update: SessionUpdate) -> Option<TranscriptEntry> {
     match update {
         SessionUpdate::AgentMessageChunk(chunk) => {

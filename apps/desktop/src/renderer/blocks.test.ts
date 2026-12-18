@@ -53,3 +53,61 @@ await test("an update for a tool call not yet seen is ignored", () => {
     [],
   );
 });
+
+await test("each agent's transcript holds only its own work, interleaved as it was", () => {
+  const helper = (entry: TranscriptEntry): TranscriptEntry => ({
+    type: "fromSubagent",
+    subagent: "helper",
+    entry,
+  });
+  const entries: TranscriptEntry[] = [
+    { type: "prompt", text: "look it up" },
+    {
+      type: "subagent",
+      id: "helper",
+      title: "Helper",
+      description: "find the docs",
+    },
+    { type: "agentText", text: "Asking " },
+    helper({ type: "agentText", text: "Reading " }),
+    { type: "agentText", text: "a helper." },
+    helper({
+      type: "toolCall",
+      id: "t1",
+      title: "Read a.md",
+      status: "pending",
+    }),
+    helper({ type: "agentText", text: "the docs." }),
+    helper({ type: "subagent", id: "reader", title: null, description: null }),
+    {
+      type: "fromSubagent",
+      subagent: "reader",
+      entry: { type: "agentText", text: "deep" },
+    },
+  ];
+  assert.deepEqual(blocks(entries), [
+    { kind: "prompt", text: "look it up" },
+    {
+      kind: "subagent",
+      id: "helper",
+      title: "Helper",
+      description: "find the docs",
+    },
+    { kind: "reply", text: "Asking a helper." },
+  ]);
+  assert.deepEqual(blocks(entries, "helper"), [
+    { kind: "reply", text: "Reading " },
+    {
+      kind: "tool",
+      id: "t1",
+      title: "Read a.md",
+      status: "pending",
+      allowed: undefined,
+    },
+    { kind: "reply", text: "the docs." },
+    { kind: "subagent", id: "reader", title: null, description: null },
+  ]);
+  assert.deepEqual(blocks(entries, "reader"), [
+    { kind: "reply", text: "deep" },
+  ]);
+});
