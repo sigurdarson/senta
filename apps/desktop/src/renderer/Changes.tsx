@@ -67,6 +67,8 @@ export function Changes({
     </select>
   );
 
+  // Long lines wrap, so a narrow panel shows all of a change; unwrapped, they scroll sideways.
+  const [wrap, setWrap] = useState(true);
   const refused =
     current === undefined &&
     problems.some((problem) => problem.request === asked);
@@ -78,6 +80,17 @@ export function Changes({
             From {pick(from, setFrom)} to {pick(to, setTo)}
           </>
         )}
+        <span className="spacer" />
+        <button
+          className={wrap ? "compact toggle on" : "compact toggle"}
+          aria-pressed={wrap}
+          title={wrap ? "Long lines wrap" : "Long lines scroll sideways"}
+          onClick={() => {
+            setWrap((was) => !was);
+          }}
+        >
+          Wrap
+        </button>
       </div>
       <div className="panel-body">
         {refused ? (
@@ -87,7 +100,7 @@ export function Changes({
         ) : current.files.length === 0 ? (
           <p className="empty">No changes.</p>
         ) : (
-          <ul className="changes">
+          <ul className={wrap ? "changes wrapped" : "changes"}>
             {current.files.map((file) => (
               <File key={file.path} file={file} />
             ))}

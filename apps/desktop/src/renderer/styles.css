@@ -1055,6 +1055,17 @@ textarea:focus {
   white-space: nowrap;
 }
 
+/* A switch: quiet when off, filled when on. */
+.toggle {
+  background: none;
+  color: var(--ink-dim);
+}
+
+.toggle.on {
+  background: var(--selected);
+  color: var(--ink);
+}
+
 .panel-tools select {
   font-size: var(--text-meta);
 }
@@ -1154,9 +1165,9 @@ textarea:focus {
   color: var(--danger);
 }
 
+/* The panel scrolls the whole change; a diff scrolls only sideways, when its lines do not wrap. */
 .diff {
-  max-height: 60vh;
-  overflow: auto;
+  overflow-x: auto;
   font-family: var(--mono);
   font-size: var(--text-meta);
   line-height: var(--line);
@@ -1174,8 +1185,12 @@ textarea:focus {
   border-left: 2px solid transparent;
 }
 
+/* Numbers stay in view when a line scrolls sideways, so their cells are as solid as the card. */
 .diff-number {
+  position: sticky;
+  left: 0;
   padding-right: var(--space-1);
+  background: var(--surface-low);
   color: var(--ink-faint);
   text-align: right;
   user-select: none;
@@ -1186,13 +1201,21 @@ textarea:focus {
   white-space: pre;
 }
 
+.diff-row.added,
+.diff-row.added .diff-number {
+  background: color-mix(in oklab, var(--done) 14%, var(--surface-low));
+}
+
+.diff-row.removed,
+.diff-row.removed .diff-number {
+  background: color-mix(in oklab, var(--danger) 14%, var(--surface-low));
+}
+
 .diff-row.added {
-  background: color-mix(in oklch, var(--done) 14%, transparent);
   border-left-color: var(--done);
 }
 
 .diff-row.removed {
-  background: color-mix(in oklch, var(--danger) 14%, transparent);
   border-left-color: var(--danger);
 }
 
@@ -1204,8 +1227,22 @@ textarea:focus {
   color: var(--danger);
 }
 
+/* Wrapped, a long line continues under itself, past its number. */
+.wrapped .diff-lines {
+  width: auto;
+}
+
+.wrapped .diff-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.diff-row.gap,
+.diff-row.gap .diff-number {
+  background: color-mix(in oklab, var(--ink) 4%, var(--surface-low));
+}
+
 .diff-row.gap {
-  background: var(--hover);
   color: var(--ink-faint);
   font-family: system-ui, sans-serif;
 }
