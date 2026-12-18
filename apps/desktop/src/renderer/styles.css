@@ -121,7 +121,7 @@ body {
   -webkit-app-region: no-drag;
 }
 
-.resizer.right {
+.resizer[data-edge="right"] {
   transform: translateX(50%);
 }
 

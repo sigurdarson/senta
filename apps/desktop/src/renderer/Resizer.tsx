@@ -27,7 +27,8 @@ export function Resizer({
   const towards = edge === "left" ? 1 : -1;
   return (
     <div
-      className={`resizer ${edge}`}
+      className="resizer"
+      data-edge={edge}
       role="separator"
       aria-orientation="vertical"
       aria-label={label}
