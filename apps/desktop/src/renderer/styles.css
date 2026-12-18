@@ -1090,62 +1090,124 @@ textarea:focus {
   padding: 0;
 }
 
-.pick {
-  display: block;
-  width: 100%;
-  height: auto;
-  min-height: var(--control);
-  padding: var(--space-half) var(--space-1);
-  background: none;
-  border: none;
-  border-radius: var(--radius-small);
-  text-align: left;
-  white-space: normal;
-  overflow-wrap: anywhere;
+/* Changes (decision 0061): a card per file, its name and counts over its lines, each numbered and
+   coloured across its whole width, with the unchanged lines between hunks counted. */
+.changes {
+  gap: var(--space-1);
 }
 
-.pick:hover:not(:disabled) {
+.file-card {
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface-low);
+}
+
+.file-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  padding: 0 var(--space-1);
+  background: none;
+  border: none;
+  border-radius: 0;
+  font-size: var(--text-meta);
+  text-align: left;
+}
+
+.file-head:hover:not(:disabled) {
   background: var(--hover);
 }
 
-.kind {
-  display: inline-block;
-  min-width: calc(var(--space-5) * 2);
-  color: var(--ink-faint);
-  font-size: var(--text-small);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+.file-head[aria-expanded="true"] {
+  border-bottom: 1px solid var(--rule);
 }
 
-.counts {
-  margin-left: var(--space-1);
-  color: var(--ink-faint);
-  font-size: var(--text-meta);
+.file-name {
+  font-weight: 500;
 }
 
-.patch {
-  max-height: 40vh;
-  margin: var(--space-half) 0 var(--space-1);
-  padding: var(--space-1);
-  overflow: auto;
-  background: var(--paper);
-  border: 1px solid var(--rule);
-  border-radius: var(--radius);
+.file-folder {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-faint);
+  text-overflow: ellipsis;
+}
+
+.file-kind {
+  color: var(--ink-faint);
+}
+
+.file-counts {
+  display: flex;
+  gap: var(--space-half);
   font-family: var(--mono);
-  font-size: var(--text-small);
-  line-height: var(--line-tight);
 }
 
-.patch .added {
+.plus {
   color: var(--done);
 }
 
-.patch .removed {
+.minus {
   color: var(--danger);
 }
 
-.patch .hunk {
+.diff {
+  max-height: 60vh;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: var(--text-meta);
+  line-height: var(--line);
+}
+
+/* As wide as the longest line, so a colour runs the whole width when it scrolls sideways. */
+.diff-lines {
+  width: max-content;
+  min-width: 100%;
+}
+
+.diff-row {
+  display: grid;
+  grid-template-columns: var(--space-5) auto;
+  border-left: 2px solid transparent;
+}
+
+.diff-number {
+  padding-right: var(--space-1);
   color: var(--ink-faint);
+  text-align: right;
+  user-select: none;
+}
+
+.diff-text {
+  padding-right: var(--space-2);
+  white-space: pre;
+}
+
+.diff-row.added {
+  background: color-mix(in oklch, var(--done) 14%, transparent);
+  border-left-color: var(--done);
+}
+
+.diff-row.removed {
+  background: color-mix(in oklch, var(--danger) 14%, transparent);
+  border-left-color: var(--danger);
+}
+
+.diff-row.added .diff-number {
+  color: var(--done);
+}
+
+.diff-row.removed .diff-number {
+  color: var(--danger);
+}
+
+.diff-row.gap {
+  background: var(--hover);
+  color: var(--ink-faint);
+  font-family: system-ui, sans-serif;
 }
 
 .snapshots li {

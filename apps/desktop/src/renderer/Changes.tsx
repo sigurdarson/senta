@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import type { FileChange, Session } from "@senta/protocol";
 import type { Client } from "./client.ts";
+import { diffRows, splitPath } from "./diff.ts";
+import { ChevronIcon } from "./icons.tsx";
 import type { View } from "./view.ts";
 
 type Shown =
@@ -97,51 +99,80 @@ export function Changes({
 }
 
 function File({ file }: { file: FileChange }) {
-  const [open, setOpen] = useState(false);
-  const name =
-    file.oldPath === null ? file.path : `${file.oldPath} → ${file.path}`;
+  const [open, setOpen] = useState(true);
+  const { folder, name } = splitPath(file.path);
   return (
-    <li>
+    <li className="file-card">
       <button
-        className="pick"
+        className="file-head"
         aria-expanded={open}
+        title={
+          file.oldPath === null ? file.path : `${file.oldPath} → ${file.path}`
+        }
         onClick={() => {
           setOpen((was) => !was);
         }}
       >
-        <span className={`kind ${file.kind}`}>{file.kind}</span> {name}{" "}
-        <span className="counts">
-          {file.binary
-            ? "binary"
-            : `+${String(file.additions)} −${String(file.deletions)}`}
+        <ChevronIcon open={open} size={12} />
+        <span className="file-name">{name}</span>
+        <span className="file-folder">
+          {file.oldPath === null ? folder : `from ${file.oldPath}`}
         </span>
+        {file.kind !== "modified" && file.kind !== "renamed" && (
+          <span className="file-kind">{file.kind}</span>
+        )}
+        {file.binary ? (
+          <span className="file-kind">binary</span>
+        ) : (
+          <span className="file-counts">
+            {file.additions > 0 && (
+              <span className="plus">+{file.additions}</span>
+            )}
+            {file.deletions > 0 && (
+              <span className="minus">−{file.deletions}</span>
+            )}
+          </span>
+        )}
       </button>
       {open && !file.binary && (
-        <pre className="patch">
-          {file.patch.split("\n").map((line, index) => (
-            <span key={index} className={lineKind(line)}>
-              {line}
-              {"\n"}
-            </span>
-          ))}
-          {file.truncated && (
-            <span className="hunk">… the rest of this change is not shown</span>
-          )}
-        </pre>
+        <Diff patch={file.patch} truncated={file.truncated} />
       )}
     </li>
   );
 }
 
-function lineKind(line: string): string {
-  if (line.startsWith("@@")) {
-    return "hunk";
-  }
-  if (line.startsWith("+") && !line.startsWith("+++")) {
-    return "added";
-  }
-  if (line.startsWith("-") && !line.startsWith("---")) {
-    return "removed";
-  }
-  return "";
+/** A file's change, line by line, with the unchanged lines between its hunks counted. */
+function Diff({ patch, truncated }: { patch: string; truncated: boolean }) {
+  const rows = diffRows(patch);
+  return (
+    <div className="diff" role="table" aria-label="Changed lines">
+      <div className="diff-lines">
+        {rows.map((row, index) =>
+          row.kind === "gap" ? (
+            <div key={index} className="diff-row gap" role="row">
+              <span className="diff-number" />
+              <span className="diff-text">
+                {row.lines === 1
+                  ? "1 unchanged line"
+                  : `${String(row.lines)} unchanged lines`}
+              </span>
+            </div>
+          ) : (
+            <div key={index} className={`diff-row ${row.kind}`} role="row">
+              <span className="diff-number">{row.number}</span>
+              <span className="diff-text">{row.text}</span>
+            </div>
+          ),
+        )}
+        {truncated && (
+          <div className="diff-row gap" role="row">
+            <span className="diff-number" />
+            <span className="diff-text">
+              The rest of this change is too long to show.
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
