@@ -1,6 +1,6 @@
 # 0055 The window, after Ember
 
-Status: accepted, 2026-12-05. Its sidebar is changed by 0060.
+Status: accepted, 2026-12-05. Its sidebar is changed by 0060, and its centre tabs and right column by 0064.
 
 ## Context
 

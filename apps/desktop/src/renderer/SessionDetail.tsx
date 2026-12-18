@@ -2,7 +2,7 @@
 // conversation or a terminal, and a status row (decision 0055). The preview, changes and snapshots
 // are in the right panel, whose parts are here too.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type {
   Session,
   Subagent,
@@ -10,7 +10,6 @@ import type {
   TranscriptEntry,
   TurnOutcome,
 } from "@senta/protocol";
-import { TerminalView } from "./TerminalView.tsx";
 import { isPreviewUrl, type Bridge } from "../bridge.ts";
 import { blocks } from "./blocks.ts";
 import { Conversation } from "./Conversation.tsx";
@@ -46,20 +45,6 @@ export function SessionDetail({
   onOpenChanges: (from: string, to: string) => void;
 }) {
   const id = session.id;
-  // Which tab is shown: the agent, or one of the session's terminals.
-  const [tab, setTab] = useState<string | undefined>(undefined);
-  const shown = terminals.find((terminal) => terminal.id === tab);
-  // A terminal this page asked for is shown as soon as it opens.
-  const [opening, setOpening] = useState<number | undefined>(undefined);
-  const known = useRef(new Set(terminals.map((terminal) => terminal.id)));
-  useEffect(() => {
-    const fresh = terminals.find((terminal) => !known.current.has(terminal.id));
-    known.current = new Set(terminals.map((terminal) => terminal.id));
-    if (opening !== undefined && fresh !== undefined) {
-      setTab(fresh.id);
-      setOpening(undefined);
-    }
-  }, [terminals, opening]);
   const hasHistory = transcript !== undefined;
   // A session's earlier turns are asked for once, when it is first shown.
   useEffect(() => {
@@ -76,78 +61,19 @@ export function SessionDetail({
         subagent={subagent}
         onSelect={onSelect}
       />
-      <nav className="tabs" aria-label="Tabs">
-        <button
-          className={shown === undefined ? "tab chosen" : "tab"}
-          onClick={() => {
-            setTab(undefined);
-          }}
-        >
-          <span className={`dot ${sessionState(session)}`} /> Agent
-        </button>
-        {terminals.map((terminal, index) => (
-          <span
-            key={terminal.id}
-            className={shown?.id === terminal.id ? "tab chosen" : "tab"}
-          >
-            <button
-              className="tab-label"
-              onClick={() => {
-                setTab(terminal.id);
-              }}
-            >
-              <span className="glyph">›_</span> Terminal {index + 1}
-            </button>
-            <button
-              className="tab-close"
-              aria-label={`Close terminal ${String(index + 1)}`}
-              onClick={() => {
-                client.send((request) => ({
-                  type: "closeTerminal",
-                  request,
-                  terminal: terminal.id,
-                }));
-              }}
-            >
-              ×
-            </button>
-          </span>
-        ))}
-        <button
-          className="icon-button"
-          aria-label="New terminal"
-          title="New terminal"
-          onClick={() => {
-            const request = client.send((r) => ({
-              type: "openTerminal",
-              request: r,
-              session: id,
-              cols: 80,
-              rows: 24,
-            }));
-            setOpening(request);
-          }}
-        >
-          +
-        </button>
-      </nav>
       <div className="body">
-        {shown === undefined ? (
-          <Conversation
-            key={subagent?.id ?? "own"}
-            client={client}
-            session={session}
-            subagent={subagent}
-            blocks={blocks(transcript ?? [], subagent?.id)}
-            outcome={outcome}
-            onOpenSubagent={(id) => {
-              onSelect({ session: session.id, subagent: id });
-            }}
-            onOpenChanges={onOpenChanges}
-          />
-        ) : (
-          <TerminalView key={shown.id} client={client} terminal={shown.id} />
-        )}
+        <Conversation
+          key={subagent?.id ?? "own"}
+          client={client}
+          session={session}
+          subagent={subagent}
+          blocks={blocks(transcript ?? [], subagent?.id)}
+          outcome={outcome}
+          onOpenSubagent={(id) => {
+            onSelect({ session: session.id, subagent: id });
+          }}
+          onOpenChanges={onOpenChanges}
+        />
       </div>
       <StatusRow session={session} terminals={terminals.length} />
     </section>
@@ -397,27 +323,38 @@ function previewDot(state: Session["preview"]["type"]): string {
   }
 }
 
+/** What the history was opened to do: keep the copy as it is now, or promote the newest kept point. */
+export type Asked = "keep" | "promote";
+
 export function Snapshots({
   client,
   api,
   session,
   problems,
+  asked,
 }: {
   client: Client;
   api: Bridge;
   session: Session;
   problems: number;
+  asked: Asked | undefined;
 }) {
   const newestFirst = [...session.snapshots].reverse();
   // The kept point whose promotion is being written, and those sent and not yet answered.
-  const [promoting, setPromoting] = useState<string | undefined>(undefined);
+  const [promoting, setPromoting] = useState<string | undefined>(
+    asked === "promote"
+      ? newestFirst.find((s) => s.kept !== null && s.promoted === null)?.id
+      : undefined,
+  );
   const [sent, setSent] = useState<ReadonlySet<string>>(new Set());
   // A failed promotion is reported as a problem; the button can be used again.
   useEffect(() => {
     setSent(new Set());
   }, [problems]);
   // The snapshot being named for keeping, or "now" for the copy as it is now.
-  const [naming, setNaming] = useState<string | undefined>(undefined);
+  const [naming, setNaming] = useState<string | undefined>(
+    asked === "keep" ? "now" : undefined,
+  );
   const keep = (snapshot: string | null, name: string): void => {
     client.send((request) => ({
       type: "keep",
