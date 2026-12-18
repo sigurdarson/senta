@@ -400,6 +400,7 @@ await test(
         outcome: message.outcome,
         entries: entries(seen, id),
         snapshots,
+        seen,
       };
     };
 
@@ -439,6 +440,39 @@ await test(
       ["turn 3"],
     );
     assert.ok(existsSync(join(copy, "senta-round-trip.txt")));
+
+    // Each turn ends with what it changed, from the snapshot before it to the one it took, once
+    // that snapshot is known (decision 0063).
+    assert.deepEqual(
+      leaky.entries.at(-1),
+      { type: "turnEnd", changes: null },
+      "a turn that changed nothing says so",
+    );
+    const before = said.snapshots.at(-1);
+    const taken = inside.snapshots[0];
+    assert.ok(before !== undefined && taken !== undefined);
+    assert.deepEqual(inside.entries.at(-1), {
+      type: "turnEnd",
+      changes: {
+        from: before.id,
+        to: taken.id,
+        files: [
+          {
+            path: "senta-round-trip.txt",
+            kind: "added",
+            additions: 1,
+            deletions: 0,
+          },
+        ],
+      },
+    });
+    const at = (found: (message: unknown) => boolean) =>
+      inside.seen.findIndex(found);
+    assert.ok(
+      at((m) => isType(m, "snapshot")) <
+        at((m) => isType(m, "transcript") && m.entry.type === "turnEnd"),
+      "the snapshot is announced before the turn that took it ends",
+    );
 
     // What changed is listed file by file, with the session's secrets redacted.
     const leak = await turn(32, `write leak.txt key ${SECRET}`);

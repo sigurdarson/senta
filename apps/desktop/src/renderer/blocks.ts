@@ -2,7 +2,7 @@
 // tool call shown once, as it stands now, with what the daemon answered when the agent asked to use it.
 // Each sub-agent's work is a transcript of its own, read from the same entries (decision 0058).
 
-import type { ToolStatus, TranscriptEntry } from "@senta/protocol";
+import type { ToolStatus, TranscriptEntry, TurnChanges } from "@senta/protocol";
 
 export type Block =
   | { readonly kind: "prompt"; readonly text: string }
@@ -26,7 +26,9 @@ export type Block =
       readonly id: string;
       readonly title: string | null;
       readonly description: string | null;
-    };
+    }
+  /** What a turn changed, where it ended (decision 0063). */
+  | { readonly kind: "changes"; readonly changes: TurnChanges };
 
 /**
  * The blocks of a transcript, in order: the session's own, or with `subagent`, that sub-agent's.
@@ -101,6 +103,11 @@ export function blocks(
           title: entry.title,
           description: entry.description,
         });
+        break;
+      case "turnEnd":
+        if (entry.changes !== null) {
+          out.push({ kind: "changes", changes: entry.changes });
+        }
         break;
       case "fromSubagent":
         break;

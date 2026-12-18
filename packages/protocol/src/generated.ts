@@ -92,7 +92,11 @@ truncated: boolean, };
 
 export type ChangeKind = "added" | "modified" | "deleted" | "renamed";
 
-export type TranscriptEntry = { "type": "prompt", text: string, } | { "type": "agentText", text: string, } | { "type": "agentThought", text: string, } | { "type": "toolCall", id: string, title: string, status: ToolStatus, } | { "type": "toolCallUpdate", id: string, title: string | null, status: ToolStatus | null, } | { "type": "subagent", id: string, title: string | null, description: string | null, } | { "type": "fromSubagent", subagent: string, entry: TranscriptEntry, } | { "type": "permission", toolCall: string, title: string | null, allowed: boolean, };
+export type TranscriptEntry = { "type": "prompt", text: string, } | { "type": "agentText", text: string, } | { "type": "agentThought", text: string, } | { "type": "toolCall", id: string, title: string, status: ToolStatus, } | { "type": "toolCallUpdate", id: string, title: string | null, status: ToolStatus | null, } | { "type": "subagent", id: string, title: string | null, description: string | null, } | { "type": "fromSubagent", subagent: string, entry: TranscriptEntry, } | { "type": "permission", toolCall: string, title: string | null, allowed: boolean, } | { "type": "turnEnd", changes: TurnChanges | null, };
+
+export type TurnChanges = { from: string, to: string, files: Array<ChangedFile>, };
+
+export type ChangedFile = { path: string, kind: ChangeKind, additions: number, deletions: number, };
 
 export type ToolStatus = "pending" | "inProgress" | "completed" | "failed";
 

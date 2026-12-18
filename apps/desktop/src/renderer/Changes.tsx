@@ -5,6 +5,7 @@ import type { FileChange, Session } from "@senta/protocol";
 import type { Client } from "./client.ts";
 import { diffRows, splitPath } from "./diff.ts";
 import { ChevronIcon } from "./icons.tsx";
+import type { Opened } from "./RightPanel.tsx";
 import type { View } from "./view.ts";
 
 type Shown =
@@ -20,16 +21,25 @@ export function Changes({
   session,
   shown,
   problems,
+  opened,
 }: {
   client: Client;
   session: Session;
   shown: Shown;
   problems: View["problems"];
+  /** Changes asked for from elsewhere, which replace the ends chosen here. */
+  opened: Opened | undefined;
 }) {
   const snapshots = session.snapshots;
   // Unchosen ends follow the session: from its start, to its latest snapshot.
-  const [chosenFrom, setFrom] = useState<string | undefined>(undefined);
-  const [chosenTo, setTo] = useState<string | undefined>(undefined);
+  const [chosenFrom, setFrom] = useState(opened?.from);
+  const [chosenTo, setTo] = useState(opened?.to);
+  const [seen, setSeen] = useState(opened?.at);
+  if (opened !== undefined && opened.at !== seen) {
+    setSeen(opened.at);
+    setFrom(opened.from);
+    setTo(opened.to);
+  }
   const from = chosenFrom ?? snapshots[0]?.id;
   const to = chosenTo ?? snapshots.at(-1)?.id;
   const id = session.id;

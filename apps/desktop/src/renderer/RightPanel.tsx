@@ -11,12 +11,21 @@ import type { View } from "./view.ts";
 
 type Panel = "preview" | "changes" | "snapshots";
 
+/** Changes asked for from elsewhere, such as a turn in the chat. Each ask has its own `at`. */
+export interface Opened {
+  readonly session: string;
+  readonly from: string;
+  readonly to: string;
+  readonly at: number;
+}
+
 export function RightPanel({
   client,
   api,
   session,
   changes,
   problems,
+  opened,
 }: {
   client: Client;
   api: Bridge;
@@ -24,8 +33,15 @@ export function RightPanel({
   changes: View["changes"][string] | undefined;
   /** Problems the daemon reported, so a request waiting on an answer can stop waiting. */
   problems: View["problems"];
+  opened: Opened | undefined;
 }) {
   const [panel, setPanel] = useState<Panel>("changes");
+  // Changes asked for from the chat bring their tab forward.
+  const [seen, setSeen] = useState(opened?.at);
+  if (opened !== undefined && opened.at !== seen) {
+    setSeen(opened.at);
+    setPanel("changes");
+  }
   const tab = (name: Panel, label: string) => (
     <button
       className={panel === name ? "panel-tab chosen" : "panel-tab"}
@@ -63,6 +79,7 @@ export function RightPanel({
           session={session}
           shown={changes}
           problems={problems}
+          opened={opened}
         />
       )}
       {panel === "snapshots" && (
