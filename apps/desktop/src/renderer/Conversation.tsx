@@ -3,7 +3,7 @@
 // foldable lines, and a composer at the bottom.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Session, TurnOutcome } from "@senta/protocol";
+import type { Session, Subagent, TurnOutcome } from "@senta/protocol";
 import type { Block } from "./blocks.ts";
 import type { Client } from "./client.ts";
 import {
@@ -48,13 +48,18 @@ export function items(blocks: readonly Block[]): Item[] {
 export function Conversation({
   client,
   session,
+  subagent,
   blocks,
   outcome,
+  onOpenSubagent,
 }: {
   client: Client;
   session: Session;
+  /** A sub-agent whose work this is, read-only: it takes its work from the session's agent. */
+  subagent: Subagent | undefined;
   blocks: readonly Block[];
   outcome: TurnOutcome | undefined;
+  onOpenSubagent: (id: string) => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   // Follows new text to the bottom, unless the person scrolled up to read.
@@ -67,9 +72,11 @@ export function Conversation({
   });
   const shown = items(blocks);
   const last = blocks.at(-1);
+  const busy =
+    subagent === undefined ? session.busy : subagent.state === "working";
   // Working, and the agent has not said anything since: it is thinking.
   const thinking =
-    session.busy &&
+    busy &&
     (last === undefined || last.kind === "prompt" || last.kind === "thought");
   return (
     <div className="conversation">
@@ -84,18 +91,25 @@ export function Conversation({
         }}
       >
         <div className="column">
-          {shown.length === 0 && !session.busy && (
+          {shown.length === 0 && !busy && (
             <p className="empty start">
-              Tell the agent what to do. It works in its own copy of{" "}
-              {session.project}, so nothing reaches your project until you
-              promote it.
+              {subagent === undefined ? (
+                <>
+                  Tell the agent what to do. It works in its own copy of{" "}
+                  {session.project}, so nothing reaches your project until you
+                  promote it.
+                </>
+              ) : (
+                "This sub-agent has not reported anything yet."
+              )}
             </p>
           )}
           {shown.map((item, index) => (
             <Message
               key={index}
               item={item}
-              live={session.busy && index === shown.length - 1}
+              live={busy && index === shown.length - 1}
+              onOpenSubagent={onOpenSubagent}
             />
           ))}
           {thinking && last?.kind !== "thought" && (
@@ -104,15 +118,31 @@ export function Conversation({
               <span className="shimmer">Thinking…</span>
             </p>
           )}
-          <Ending outcome={session.busy ? undefined : outcome} />
+          {subagent === undefined && (
+            <Ending outcome={session.busy ? undefined : outcome} />
+          )}
         </div>
       </div>
-      <Composer client={client} session={session} />
+      {subagent === undefined ? (
+        <Composer client={client} session={session} />
+      ) : (
+        <p className="composer-note detail">
+          A sub-agent takes its work from the session&apos;s agent.
+        </p>
+      )}
     </div>
   );
 }
 
-function Message({ item, live }: { item: Item; live: boolean }) {
+function Message({
+  item,
+  live,
+  onOpenSubagent,
+}: {
+  item: Item;
+  live: boolean;
+  onOpenSubagent: (id: string) => void;
+}) {
   if (item.kind === "tools") {
     return <Tools tools={item.tools} live={live} />;
   }
@@ -130,13 +160,20 @@ function Message({ item, live }: { item: Item; live: boolean }) {
       return <Thought text={block.text} live={live} />;
     case "subagent":
       return (
-        <p className="quiet-line">
+        <button
+          className="quiet-line subagent-line"
+          title="Show its work"
+          onClick={() => {
+            onOpenSubagent(block.id);
+          }}
+        >
           <ToolIcon />
           <span>Started {block.title ?? "a sub-agent"}</span>
           {block.description !== null && (
-            <span className="dim">{block.description}</span>
+            <span className="label dim">{block.description}</span>
           )}
-        </p>
+          <ChevronIcon open={false} size={12} />
+        </button>
       );
     case "tool":
     case "permission":

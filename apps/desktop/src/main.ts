@@ -64,7 +64,16 @@ if (SMOKE_TEST) {
     );
     process.exit(1);
   }
-  app.setPath("userData", smokeTestData);
+}
+// Where the app and its daemon keep their data: a smoke test's temporary folder, a folder given with
+// --data-dir= to try something without touching the real sessions, or the system's usual place.
+const dataDir =
+  smokeTestData ??
+  process.argv
+    .find((arg) => arg.startsWith("--data-dir="))
+    ?.slice("--data-dir=".length);
+if (dataDir !== undefined) {
+  app.setPath("userData", dataDir);
 }
 const reporter = startErrorReporting();
 
@@ -100,11 +109,9 @@ let stopping = false;
  * cases look the same from here.
  */
 function startDaemon(): { process: Daemon; ready: Promise<DaemonReady> } {
-  // A smoke test's daemon keeps its data in the smoke test's temporary folder, never the real one.
+  // A daemon for a given data folder keeps its data there, never in the real one.
   const dataArgs =
-    smokeTestData === undefined
-      ? []
-      : ["--data-dir", join(smokeTestData, "daemon")];
+    dataDir === undefined ? [] : ["--data-dir", join(dataDir, "daemon")];
   // Detached, so it keeps running when this app quits and is not stopped with it by a terminal.
   // Its output is not kept: nothing here would read it once the app has quit, and a write to a
   // closed pipe would fail. A smoke test shows it, and stops the daemon before it exits.

@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Session } from "@senta/protocol";
+import type { Subagent } from "@senta/protocol";
 import {
   baseName,
+  subagentLabel,
+  subagentRows,
   sessionLabel,
   sessionState,
   tileColour,
@@ -73,4 +76,41 @@ await test("paths are named by their last part, with either separator", () => {
 await test("a project keeps its tile colour", () => {
   assert.equal(tileColour("/work/shop"), tileColour("/work/shop"));
   assert.match(tileColour("/anything"), /^#[0-9a-f]{6}$/);
+});
+
+await test("sub-agents nest under the one that started them, and a closed session shows only work", () => {
+  const sub = (
+    id: string,
+    parent: string | null,
+    state: Subagent["state"] = "idle",
+  ): Subagent => ({ id, parent, title: id, description: null, state });
+  const nested = session({
+    subagents: [
+      sub("helper", null),
+      sub("reader", "helper", "working"),
+      sub("writer", null),
+      sub("stray", "never-announced", "blocked"),
+    ],
+  });
+  const shape = (all: boolean) =>
+    subagentRows(nested, all).map((row) => [row.subagent.id, row.depth]);
+  assert.deepEqual(shape(true), [
+    ["helper", 0],
+    ["reader", 1],
+    ["writer", 0],
+    ["stray", 0],
+  ]);
+  assert.deepEqual(
+    shape(false),
+    [
+      ["helper", 0],
+      ["reader", 1],
+      ["stray", 0],
+    ],
+    "idle ones go, unless one they started still works",
+  );
+  assert.equal(
+    subagentLabel({ ...sub("x", null), title: null, description: "Find it" }),
+    "Find it",
+  );
 });

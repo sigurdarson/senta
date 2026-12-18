@@ -1,20 +1,29 @@
-// The left column, after Ember (decision 0055): starting a session, then each workspace, which is a
-// project, with its worktrees, which are its sessions' copies, curving off a branch line under it.
-// A workspace folds away. Each worktree is named for what its session is about, and shows its state.
+// The left column, after the person's reference layout (decision 0060): hiding the column and starting
+// a session at the top, then each project with its sessions under it, and each session's sub-agents
+// nested on a tree line under it. A project folds away. Every row shows its state with a dot.
 
+import type { CSSProperties } from "react";
 import { useState } from "react";
-import type { Session } from "@senta/protocol";
-import { BranchIcon, ChevronIcon, PlusIcon } from "./icons.tsx";
+import type { Session, Subagent } from "@senta/protocol";
+import { ComposeIcon, PlusIcon, SidebarIcon } from "./icons.tsx";
 import {
   baseName,
   sessionLabel,
   sessionState,
+  subagentLabel,
+  subagentRows,
   tileColour,
   type SessionState,
 } from "./sessions.ts";
 import type { Connection } from "./view.ts";
 
-/** Which state a folded workspace shows: the one that most needs looking at. */
+/** What the centre shows: a session, or one of its sub-agents. */
+export interface Selection {
+  readonly session: string;
+  readonly subagent?: string | undefined;
+}
+
+/** Which state a folded project shows: the one that most needs looking at. */
 const URGENCY: readonly SessionState[] = [
   "failed",
   "working",
@@ -28,68 +37,80 @@ export function Sidebar({
   connection,
   onSelect,
   onNew,
+  onHide,
 }: {
   sessions: readonly Session[];
-  selected: string | undefined;
+  selected: Selection | undefined;
   connection: Connection;
-  onSelect: (session: string) => void;
+  onSelect: (selection: Selection) => void;
   /** Starts a new session, in `project` if given. */
   onNew: (project?: string) => void;
+  onHide: () => void;
 }) {
   // Folding is how this window looks, not state worth keeping (decision 0001).
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
-  const workspaces = new Map<string, Session[]>();
+  const projects = new Map<string, Session[]>();
   for (const session of sessions) {
-    const list = workspaces.get(session.project) ?? [];
-    list.push(session);
-    workspaces.set(session.project, list);
+    projects.set(session.project, [
+      ...(projects.get(session.project) ?? []),
+      session,
+    ]);
   }
+  const toggle = (project: string): void => {
+    setFolded((was) => {
+      const next = new Set(was);
+      if (next.has(project)) {
+        next.delete(project);
+      } else {
+        next.add(project);
+      }
+      return next;
+    });
+  };
   return (
     <aside className="sidebar">
       <div className="side-top">
-        <div className="side-title">
-          <span className="wordmark">senta</span>
-        </div>
-        <div className="side-actions">
-          <button
-            className="nav"
-            onClick={() => {
-              onNew();
-            }}
-          >
-            <PlusIcon />
-            New session
-          </button>
-        </div>
+        <span className="wordmark">senta</span>
+        <button
+          className="icon-button"
+          aria-label="Hide the sidebar"
+          title="Hide the sidebar"
+          onClick={onHide}
+        >
+          <SidebarIcon />
+        </button>
+        <span className="spacer" />
+        <button
+          className="icon-button"
+          aria-label="New session"
+          title="New session"
+          onClick={() => {
+            onNew();
+          }}
+        >
+          <ComposeIcon />
+        </button>
       </div>
       <div className="side-list">
-        <p className="heading">Workspaces</p>
-        {workspaces.size === 0 && (
+        <p className="heading">Projects</p>
+        {projects.size === 0 && (
           <p className="empty side-empty">
             No sessions yet. Start one to put an agent to work on a copy of a
             project.
           </p>
         )}
-        {[...workspaces].map(([project, list]) => {
+        {[...projects].map(([project, list]) => {
           const open = !folded.has(project);
           const states = list.map(sessionState);
           const urgent = URGENCY.find((state) => states.includes(state));
           return (
-            <section key={project} className="workspace" aria-label={project}>
-              <div className="workspace-head" title={project}>
+            <section key={project} aria-label={baseName(project)}>
+              <div className="project-head" title={project}>
                 <button
-                  className="workspace-toggle"
+                  className="side-row project"
                   aria-expanded={open}
                   onClick={() => {
-                    setFolded((was) => {
-                      const next = new Set(was);
-                      if (next.has(project)) {
-                        next.delete(project);
-                      } else {
-                        next.add(project);
-                      }
-                      return next;
-                    });
+                    toggle(project);
                   }}
                 >
                   <span
@@ -108,60 +129,26 @@ export function Sidebar({
                     </>
                   )}
                 </button>
-                <span className="workspace-tools">
-                  <button
-                    className="icon-button small"
-                    aria-label={`New session in ${baseName(project)}`}
-                    title="New session here"
-                    onClick={() => {
-                      onNew(project);
-                    }}
-                  >
-                    <PlusIcon size={12} />
-                  </button>
-                  <button
-                    className="icon-button small"
-                    aria-label={open ? "Fold" : "Unfold"}
-                    onClick={() => {
-                      setFolded((was) => {
-                        const next = new Set(was);
-                        if (open) {
-                          next.add(project);
-                        } else {
-                          next.delete(project);
-                        }
-                        return next;
-                      });
-                    }}
-                  >
-                    <ChevronIcon open={open} size={12} />
-                  </button>
-                </span>
+                <button
+                  className="icon-button small project-new"
+                  aria-label={`New session in ${baseName(project)}`}
+                  title="New session here"
+                  onClick={() => {
+                    onNew(project);
+                  }}
+                >
+                  <PlusIcon size={12} />
+                </button>
               </div>
               {open && (
-                <ul className="worktrees">
+                <ul className="side-tree">
                   {list.map((session) => (
-                    <li key={session.id}>
-                      <button
-                        className={
-                          session.id === selected
-                            ? "worktree chosen"
-                            : "worktree"
-                        }
-                        aria-pressed={session.id === selected}
-                        title={`${session.agent} · ${session.id}`}
-                        onClick={() => {
-                          onSelect(session.id);
-                        }}
-                      >
-                        <BranchIcon size={12} />
-                        <span className="label">{sessionLabel(session)}</span>
-                        <span
-                          className={`dot ${sessionState(session)}`}
-                          title={sessionState(session)}
-                        />
-                      </button>
-                    </li>
+                    <SessionRows
+                      key={session.id}
+                      session={session}
+                      selected={selected}
+                      onSelect={onSelect}
+                    />
                   ))}
                 </ul>
               )}
@@ -173,7 +160,7 @@ export function Sidebar({
         <span
           className={`dot ${connection.state === "connected" ? "ready" : "failed"}`}
         />
-        <span className="foot-text">
+        <span>
           {connection.state === "connected"
             ? `Daemon ${connection.daemonVersion}`
             : connection.state === "connecting"
@@ -182,5 +169,87 @@ export function Sidebar({
         </span>
       </div>
     </aside>
+  );
+}
+
+/** A session's row, then its sub-agents': all of them while it is open, else those at work. */
+function SessionRows({
+  session,
+  selected,
+  onSelect,
+}: {
+  session: Session;
+  selected: Selection | undefined;
+  onSelect: (selection: Selection) => void;
+}) {
+  const open = selected?.session === session.id;
+  const chosen = open && selected.subagent === undefined;
+  const rows = subagentRows(session, open);
+  return (
+    <li>
+      <button
+        className={chosen ? "side-row session chosen" : "side-row session"}
+        aria-current={chosen}
+        title={`${session.agent} · ${session.id}`}
+        onClick={() => {
+          onSelect({ session: session.id });
+        }}
+      >
+        <span className="label">{sessionLabel(session)}</span>
+        <span
+          className={`dot ${sessionState(session)}`}
+          title={sessionState(session)}
+        />
+      </button>
+      {rows.length > 0 && (
+        <ul className="side-tree nested">
+          {rows.map(({ subagent, depth }) => (
+            <li key={subagent.id} style={indent(depth)}>
+              <SubagentRow
+                subagent={subagent}
+                chosen={open && selected.subagent === subagent.id}
+                onSelect={() => {
+                  onSelect({ session: session.id, subagent: subagent.id });
+                }}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+/** A nested row is indented a whole step for each sub-agent above it. */
+function indent(depth: number): CSSProperties {
+  return { marginLeft: `calc(var(--space-2) * ${String(depth)})` };
+}
+
+function SubagentRow({
+  subagent,
+  chosen,
+  onSelect,
+}: {
+  subagent: Subagent;
+  chosen: boolean;
+  onSelect: () => void;
+}) {
+  // An idle sub-agent shows no dot: only work in progress, or waiting on the person, needs one.
+  const dot =
+    subagent.state === "working"
+      ? "working"
+      : subagent.state === "blocked"
+        ? "blocked"
+        : undefined;
+  return (
+    <button
+      className={chosen ? "side-row subagent chosen" : "side-row subagent"}
+      aria-current={chosen}
+      title={subagent.description ?? subagentLabel(subagent)}
+      onClick={onSelect}
+    >
+      <span className="label">{subagentLabel(subagent)}</span>
+      {dot !== undefined && <span className={`dot ${dot}`} title={dot} />}
+    </button>
   );
 }
