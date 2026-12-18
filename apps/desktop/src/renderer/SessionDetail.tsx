@@ -14,6 +14,7 @@ import { TerminalView } from "./TerminalView.tsx";
 import { isPreviewUrl, type Bridge } from "../bridge.ts";
 import { blocks } from "./blocks.ts";
 import { Conversation } from "./Conversation.tsx";
+import { NameField } from "./NameField.tsx";
 import type { Client } from "./client.ts";
 import {
   baseName,
@@ -31,6 +32,7 @@ export function SessionDetail({
   transcript,
   outcome,
   terminals,
+  onOpenChanges,
 }: {
   client: Client;
   session: Session;
@@ -40,6 +42,8 @@ export function SessionDetail({
   transcript: readonly (TranscriptEntry | undefined)[] | undefined;
   outcome: TurnOutcome | undefined;
   terminals: readonly TerminalInfo[];
+  /** Shows the changes between two snapshots in the right panel. */
+  onOpenChanges: (from: string, to: string) => void;
 }) {
   const id = session.id;
   // Which tab is shown: the agent, or one of the session's terminals.
@@ -139,6 +143,7 @@ export function SessionDetail({
             onOpenSubagent={(id) => {
               onSelect({ session: session.id, subagent: id });
             }}
+            onOpenChanges={onOpenChanges}
           />
         ) : (
           <TerminalView key={shown.id} client={client} terminal={shown.id} />
@@ -638,50 +643,6 @@ function PromoteForm({
           Cancel
         </button>
       </span>
-    </form>
-  );
-}
-
-function NameField({
-  initial = "",
-  placeholder,
-  onDone,
-  onCancel,
-}: {
-  initial?: string;
-  placeholder: string;
-  onDone: (name: string) => void;
-  onCancel: () => void;
-}) {
-  const [name, setName] = useState(initial);
-  return (
-    <form
-      className="row"
-      onSubmit={(event) => {
-        event.preventDefault();
-        onDone(name);
-      }}
-    >
-      <input
-        autoFocus
-        value={name}
-        maxLength={100}
-        placeholder={placeholder}
-        onChange={(event) => {
-          setName(event.target.value);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            onCancel();
-          }
-        }}
-      />
-      <button type="submit" disabled={name.trim() === ""}>
-        Keep
-      </button>
-      <button type="button" onClick={onCancel}>
-        Cancel
-      </button>
     </form>
   );
 }

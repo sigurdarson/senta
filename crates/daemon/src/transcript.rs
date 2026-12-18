@@ -12,7 +12,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
-use protocol::{TranscriptEntry, TurnOutcome};
+use protocol::{ChangedFile, TranscriptEntry, TurnChanges, TurnOutcome};
 
 use crate::platform;
 
@@ -355,6 +355,19 @@ fn redact_entry(entry: TranscriptEntry, secrets: &[String]) -> TranscriptEntry {
         TranscriptEntry::FromSubagent { subagent, entry } => TranscriptEntry::FromSubagent {
             subagent,
             entry: Box::new(redact_entry(*entry, secrets)),
+        },
+        TranscriptEntry::TurnEnd { changes } => TranscriptEntry::TurnEnd {
+            changes: changes.map(|changes| TurnChanges {
+                files: changes
+                    .files
+                    .into_iter()
+                    .map(|file| ChangedFile {
+                        path: r(&file.path),
+                        ..file
+                    })
+                    .collect(),
+                ..changes
+            }),
         },
     }
 }

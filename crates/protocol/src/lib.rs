@@ -389,6 +389,27 @@ pub enum TranscriptEntry {
         title: Option<String>,
         allowed: bool,
     },
+    /// A turn ended, with what it changed if it changed anything (decision 0063).
+    TurnEnd { changes: Option<TurnChanges> },
+}
+
+/// What one turn changed: the snapshot before it, the one it took, and each file it touched.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnChanges {
+    pub from: String,
+    pub to: String,
+    pub files: Vec<ChangedFile>,
+}
+
+/// One file a turn changed, without its patch, which is asked for when it is read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedFile {
+    pub path: String,
+    pub kind: ChangeKind,
+    pub additions: u32,
+    pub deletions: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -453,6 +474,8 @@ pub fn typescript() -> String {
         FileChange::decl(&cfg),
         ChangeKind::decl(&cfg),
         TranscriptEntry::decl(&cfg),
+        TurnChanges::decl(&cfg),
+        ChangedFile::decl(&cfg),
         ToolStatus::decl(&cfg),
         TurnOutcome::decl(&cfg),
     ];

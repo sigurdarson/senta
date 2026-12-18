@@ -19,7 +19,7 @@ import {
 } from "./layout.ts";
 import { notices, type Notice } from "./notices.ts";
 import { Resizer } from "./Resizer.tsx";
-import { RightPanel } from "./RightPanel.tsx";
+import { RightPanel, type Opened } from "./RightPanel.tsx";
 import { SessionDetail } from "./SessionDetail.tsx";
 import { Sidebar, type Selection } from "./Sidebar.tsx";
 import type { Connection } from "./view.ts";
@@ -62,6 +62,8 @@ export function App({ client, api }: { client: Client; api: Bridge }) {
       window.removeEventListener("resize", fit);
     };
   }, [sidebar]);
+  // The changes last asked for from the chat, for the right panel to show; `at` tells asks apart.
+  const [opened, setOpened] = useState<Opened | undefined>(undefined);
   // Starting a session: false, or the project to start it in, or "" for any.
   const [starting, setStarting] = useState<string | false>(false);
   const [dismissed, setDismissed] = useState<ReadonlySet<number>>(new Set());
@@ -143,6 +145,14 @@ export function App({ client, api }: { client: Client; api: Bridge }) {
             terminals={view.terminals.filter(
               (terminal) => terminal.session === current.id,
             )}
+            onOpenChanges={(from, to) => {
+              setOpened((was) => ({
+                session: current.id,
+                from,
+                to,
+                at: (was?.at ?? 0) + 1,
+              }));
+            }}
           />
           <RightPanel
             key={`${current.id}-panel`}
@@ -151,6 +161,7 @@ export function App({ client, api }: { client: Client; api: Bridge }) {
             session={current}
             changes={view.changes[current.id]}
             problems={view.problems}
+            opened={opened?.session === current.id ? opened : undefined}
           />
         </>
       )}

@@ -3,6 +3,7 @@
 export { PROTOCOL_VERSION } from "./generated.ts";
 export type {
   ChangeKind,
+  ChangedFile,
   FileChange,
   ClientMessage,
   DaemonReady,
@@ -18,5 +19,6 @@ export type {
   Token,
   ToolStatus,
   TranscriptEntry,
+  TurnChanges,
   TurnOutcome,
 } from "./generated.ts";

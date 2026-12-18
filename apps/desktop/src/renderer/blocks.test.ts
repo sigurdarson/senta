@@ -111,3 +111,32 @@ await test("each agent's transcript holds only its own work, interleaved as it w
     { kind: "reply", text: "deep" },
   ]);
 });
+
+await test("a turn that changed files ends with its changes, in the session's own transcript only", () => {
+  const changes = {
+    from: "a1",
+    to: "b2",
+    files: [
+      {
+        path: "src/home.ts",
+        kind: "modified" as const,
+        additions: 2,
+        deletions: 1,
+      },
+    ],
+  };
+  const entries: TranscriptEntry[] = [
+    { type: "prompt", text: "say hello" },
+    { type: "agentText", text: "hello" },
+    { type: "turnEnd", changes: null },
+    { type: "prompt", text: "edit home" },
+    { type: "turnEnd", changes },
+  ];
+  assert.deepEqual(blocks(entries), [
+    { kind: "prompt", text: "say hello" },
+    { kind: "reply", text: "hello" },
+    { kind: "prompt", text: "edit home" },
+    { kind: "changes", changes },
+  ]);
+  assert.deepEqual(blocks(entries, "helper"), [], "a sub-agent has no turns");
+});

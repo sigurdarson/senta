@@ -31,8 +31,8 @@ use agents::acp::{
 };
 use agents::{Incoming, Link, MaybeUndefined, ProtocolVersion, permission};
 use protocol::{
-    ChangeKind, DaemonMessage, FileChange, Preview, Promoted, Session, Snapshot, Subagent,
-    SubagentState, ToolStatus, TranscriptEntry, TurnOutcome,
+    ChangeKind, ChangedFile, DaemonMessage, FileChange, Preview, Promoted, Session, Snapshot,
+    Subagent, SubagentState, ToolStatus, TranscriptEntry, TurnChanges, TurnOutcome,
 };
 use tokio::sync::{broadcast, mpsc, watch};
 use variations::{
@@ -356,6 +356,29 @@ impl Sessions {
             .collect())
     }
 
+    /// What a turn changed, from the snapshot before it to the one it took, without the patches.
+    async fn turn_changes(&self, session: &str, from: String, to: &str) -> Option<TurnChanges> {
+        match self.changes(session, &from, to).await {
+            Ok(files) => Some(TurnChanges {
+                from,
+                to: to.to_owned(),
+                files: files
+                    .into_iter()
+                    .map(|file| ChangedFile {
+                        path: file.path,
+                        kind: file.kind,
+                        additions: file.additions,
+                        deletions: file.deletions,
+                    })
+                    .collect(),
+            }),
+            Err(error) => {
+                eprintln!("daemon: could not list what a turn changed: {error}");
+                None
+            }
+        }
+    }
+
     /// A session's transcript so far.
     pub fn history(&self, session: &str) -> Result<Vec<TranscriptEntry>, String> {
         // Only the id of a known session is used to find a file, never one a client made up.
@@ -650,7 +673,7 @@ impl Sessions {
     /// Sends a prompt. The turn runs on its own; its end is announced to every client. If the agent
     /// is not running, it is started first.
     pub fn prompt(self: &Arc<Self>, session: &str, text: String) -> Result<(), String> {
-        let (running, copy, transcript, turn) = {
+        let (running, copy, transcript, turn, before) = {
             let mut live = lock(&self.live);
             let found = live
                 .get_mut(session)
@@ -667,6 +690,8 @@ impl Sessions {
                 found.copy.clone(),
                 Arc::clone(&found.transcript),
                 found.turns,
+                // Nothing else snapshots the copy while the turn runs, so its changes start here.
+                found.info.snapshots.last().map(|latest| latest.id.clone()),
             )
         };
         self.emit(
@@ -717,7 +742,13 @@ impl Sessions {
             let rest = lock(&transcript).flush();
             this.send_entries(&session, rest);
             let outcome = lock(&transcript).outcome(outcome);
+            let changes = match (&taken, before) {
+                (Ok(Some(to)), Some(from)) => this.turn_changes(&session, from, &to.id).await,
+                _ => None,
+            };
             this.finish(&session, taken.map(|taken| taken.into_iter().collect()));
+            // Recorded once its snapshot is known to every client, so the chat can offer it.
+            this.emit(&session, &transcript, TranscriptEntry::TurnEnd { changes });
             let _ = this
                 .events
                 .send(DaemonMessage::TurnEnded { session, outcome });
