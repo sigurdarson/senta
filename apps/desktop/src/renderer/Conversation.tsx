@@ -479,7 +479,10 @@ function Ending({ outcome }: { outcome: TurnOutcome | undefined }) {
 /** How tall the composer's field grows before it scrolls: six bars, as styles.css says. */
 const COMPOSER_MAX = 240;
 
-/** Where the person writes. Enter sends; Shift and Enter starts a new line. */
+/**
+ * Where the person writes, on one line that grows as they write more, with the agent and the send
+ * button beside it. Enter sends; Shift and Enter starts a new line.
+ */
 function Composer({ client, session }: { client: Client; session: Session }) {
   const [text, setText] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
@@ -532,37 +535,34 @@ function Composer({ client, session }: { client: Client; session: Session }) {
             }
           }}
         />
-        <div className="composer-bar">
-          <span className="chip">{session.agent}</span>
-          <span className="spacer" />
-          {session.busy ? (
-            <button
-              type="button"
-              className="round"
-              aria-label="Stop this turn"
-              title="Stop this turn"
-              onClick={() => {
-                client.send((request) => ({
-                  type: "cancel",
-                  request,
-                  session: session.id,
-                }));
-              }}
-            >
-              <StopIcon />
-            </button>
-          ) : (
-            <button
-              type="submit"
-              className="round solid"
-              aria-label="Send"
-              title="Send"
-              disabled={text.trim() === ""}
-            >
-              <ArrowUpIcon />
-            </button>
-          )}
-        </div>
+        <span className="chip">{session.agent}</span>
+        {session.busy ? (
+          <button
+            type="button"
+            className="round"
+            aria-label="Stop this turn"
+            title="Stop this turn"
+            onClick={() => {
+              client.send((request) => ({
+                type: "cancel",
+                request,
+                session: session.id,
+              }));
+            }}
+          >
+            <StopIcon />
+          </button>
+        ) : (
+          <button
+            type="submit"
+            className="round solid"
+            aria-label="Send"
+            title="Send"
+            disabled={text.trim() === ""}
+          >
+            <ArrowUpIcon />
+          </button>
+        )}
       </form>
     </div>
   );
