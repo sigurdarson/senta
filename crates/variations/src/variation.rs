@@ -2,7 +2,8 @@
 //!
 //! Launching makes an isolated copy, copies the local environment files into it, reads the recipe,
 //! installs, starts the first service on a free port, and waits until it answers on the variation's
-//! own address. If any step fails, everything made so far is removed again.
+//! own address. If any step fails, everything made so far is removed again. The same serving steps
+//! run on their own in a copy that already exists, such as an agent session's, as a preview.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -117,25 +118,62 @@ pub fn launch(
         error
     };
     let in_copy = copy.path.join(project);
+    let served = serve(store, &copy.id, &repo.join(project), &in_copy, limits).map_err(&undo)?;
+    timings.env = served.timings.env;
+    timings.install = served.timings.install;
+    timings.ready = served.timings.ready;
+    Ok(Variation {
+        url: served.url,
+        copy,
+        project: in_copy,
+        service: served.service,
+        port: served.port,
+        timings,
+        running: served.running,
+    })
+}
 
+/// The project's first service, running in a copy and answering on the copy's own address.
+#[derive(Debug)]
+pub struct Served {
+    pub service: String,
+    pub port: u16,
+    pub url: String,
+    /// How long copying environment files, installing and becoming ready took. `copy` is zero.
+    pub timings: Timings,
+    pub running: Running,
+}
+
+/// Runs the project in `in_copy`, a folder of the copy `copy_id`: copies the local environment files
+/// from `source` that are not there yet, installs, starts the first service on a free port, and
+/// waits until it answers. The copy is left as it is if this fails, apart from the environment files
+/// and installed dependencies, which the project ignores.
+///
+/// # Errors
+/// If any step fails. A service that started is stopped again.
+pub fn serve(
+    store: &Store,
+    copy_id: &str,
+    source: &Path,
+    in_copy: &Path,
+    limits: Limits,
+) -> Result<Served, LaunchError> {
+    let mut timings = Timings::default();
     let started = Instant::now();
-    copy_env(&repo.join(project), &in_copy).map_err(|e| undo(LaunchError::Env(e)))?;
+    copy_env(source, in_copy).map_err(LaunchError::Env)?;
     timings.env = started.elapsed();
 
-    let recipe = Recipe::discover(&in_copy).map_err(|e| undo(LaunchError::Recipe(e)))?;
+    let recipe = Recipe::discover(in_copy).map_err(LaunchError::Recipe)?;
     let processes = Processes::new(store);
     let started = Instant::now();
-    if let Some(install) = recipe
-        .install_spec(&in_copy)
-        .map_err(|e| undo(LaunchError::Recipe(e)))?
-    {
+    if let Some(install) = recipe.install_spec(in_copy).map_err(LaunchError::Recipe)? {
         match processes
             .run(&install, limits.install)
-            .map_err(|e| undo(LaunchError::Process(e)))?
+            .map_err(LaunchError::Process)?
         {
             Some(status) if status.success() => {}
-            Some(status) => return Err(undo(LaunchError::InstallFailed(status.code()))),
-            None => return Err(undo(LaunchError::InstallTimedOut)),
+            Some(status) => return Err(LaunchError::InstallFailed(status.code())),
+            None => return Err(LaunchError::InstallTimedOut),
         }
     }
     timings.install = started.elapsed();
@@ -145,29 +183,25 @@ pub fn launch(
         .keys()
         .next()
         .cloned()
-        .ok_or_else(|| undo(LaunchError::Recipe(RecipeError::NoServices)))?;
-    let port = address::free_port().map_err(|e| undo(LaunchError::Port(e)))?;
+        .ok_or(LaunchError::Recipe(RecipeError::NoServices))?;
+    let port = address::free_port().map_err(LaunchError::Port)?;
     let spec = recipe
-        .service_spec(&service, &in_copy, port)
-        .map_err(|e| undo(LaunchError::Recipe(e)))?;
+        .service_spec(&service, in_copy, port)
+        .map_err(LaunchError::Recipe)?;
     let ready_path = recipe.services[&service].ready_path.clone();
-    let mut running = processes
-        .start(&spec)
-        .map_err(|e| undo(LaunchError::Process(e)))?;
+    let mut running = processes.start(&spec).map_err(LaunchError::Process)?;
     let started = Instant::now();
-    let ready = address::wait_until_ready(&copy.id, port, &ready_path, limits.ready, || {
+    let ready = address::wait_until_ready(copy_id, port, &ready_path, limits.ready, || {
         running.observe();
         !running.has_exited()
     });
     if let Err(not_ready) = ready {
         let _ = processes.stop(running, limits.stop_grace);
-        return Err(undo(LaunchError::NotReady(not_ready.to_string())));
+        return Err(LaunchError::NotReady(not_ready.to_string()));
     }
     timings.ready = started.elapsed();
-    Ok(Variation {
-        url: address::url(&copy.id, port, &ready_path),
-        copy,
-        project: in_copy,
+    Ok(Served {
+        url: address::url(copy_id, port, &ready_path),
         service,
         port,
         timings,

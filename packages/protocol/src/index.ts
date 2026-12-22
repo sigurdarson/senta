@@ -2,14 +2,23 @@
 
 export { PROTOCOL_VERSION } from "./generated.ts";
 export type {
+  ChangeKind,
+  ChangedFile,
+  FileChange,
   ClientMessage,
   DaemonReady,
   DaemonMessage,
+  Preview,
+  Promoted,
   RejectReason,
   Session,
   Snapshot,
+  Subagent,
+  SubagentState,
+  TerminalInfo,
   Token,
   ToolStatus,
   TranscriptEntry,
+  TurnChanges,
   TurnOutcome,
 } from "./generated.ts";

@@ -25,3 +25,16 @@ export function forThisPlatform<T>(values: PerPlatform<T>): T | undefined {
   }
   return undefined;
 }
+
+/**
+ * How the window frames itself. On macOS the title bar is hidden and the traffic lights sit inside
+ * the sidebar, as in the person's Ember layout; elsewhere the window keeps its usual frame.
+ */
+export function windowFrame(): {
+  options: { titleBarStyle?: "hiddenInset" };
+  inset: boolean;
+} {
+  return process.platform === "darwin"
+    ? { options: { titleBarStyle: "hiddenInset" }, inset: true }
+    : { options: {}, inset: false };
+}

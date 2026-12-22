@@ -3,6 +3,8 @@
 
 import type {
   DaemonMessage,
+  FileChange,
+  TerminalInfo,
   Session,
   TranscriptEntry,
   TurnOutcome,
@@ -31,6 +33,19 @@ export interface View {
   >;
   /** How each session's latest turn ended. */
   readonly outcomes: Readonly<Record<string, TurnOutcome>>;
+  /** Every open terminal, and its session. */
+  readonly terminals: readonly TerminalInfo[];
+  /** The changes this page last asked for, per session, and between which snapshots. */
+  readonly changes: Readonly<
+    Record<
+      string,
+      {
+        readonly from: string;
+        readonly to: string;
+        readonly files: readonly FileChange[];
+      }
+    >
+  >;
 }
 
 /** How many problems are kept for showing; older ones are dropped. */
@@ -43,6 +58,8 @@ export const initial: View = {
   problems: [],
   transcripts: {},
   outcomes: {},
+  changes: {},
+  terminals: [],
 };
 
 /** The view with entries placed in a session's transcript, keeping any already there. */
@@ -107,7 +124,25 @@ export function apply(view: View, message: DaemonMessage): View {
         },
       };
     case "state":
-      return { ...view, agents: message.agents, sessions: message.sessions };
+      return {
+        ...view,
+        agents: message.agents,
+        sessions: message.sessions,
+        terminals: message.terminals,
+      };
+    case "terminalOpened":
+      return view.terminals.some((t) => t.id === message.terminal.id)
+        ? view
+        : { ...view, terminals: [...view.terminals, message.terminal] };
+    case "terminalClosed":
+      return {
+        ...view,
+        terminals: view.terminals.filter((t) => t.id !== message.terminal),
+      };
+    // Output goes straight to the terminal that shows it, not into the view.
+    case "terminalOutput":
+    case "terminalAttached":
+      return view;
     case "sessionStarted":
     case "sessionChanged":
       return put(view, message.session);
@@ -117,6 +152,7 @@ export function apply(view: View, message: DaemonMessage): View {
         sessions: view.sessions.filter((s) => s.id !== message.session),
         transcripts: without(view.transcripts, message.session),
         outcomes: without(view.outcomes, message.session),
+        changes: without(view.changes, message.session),
       };
     case "snapshot":
       return update(view, message.session, (session) => ({
@@ -157,6 +193,18 @@ export function apply(view: View, message: DaemonMessage): View {
           ...view.problems,
           { request: message.request, reason: message.reason },
         ].slice(-PROBLEMS_KEPT),
+      };
+    case "changes":
+      return {
+        ...view,
+        changes: {
+          ...view.changes,
+          [message.session]: {
+            from: message.from,
+            to: message.to,
+            files: message.files,
+          },
+        },
       };
     case "restored":
       return view;

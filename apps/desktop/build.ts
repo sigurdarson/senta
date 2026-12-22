@@ -1,6 +1,7 @@
 // Bundles the main process, the preload script, and the page into dist/. See docs/decisions/0024.
 
 import { copyFile, mkdir, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import * as esbuild from "esbuild";
 
@@ -54,5 +55,10 @@ await Promise.all([
   copyFile(
     join(root, "src/renderer/styles.css"),
     join(dist, "renderer/styles.css"),
+  ),
+  // xterm.js's own stylesheet, which it needs to lay a terminal out.
+  copyFile(
+    createRequire(import.meta.url).resolve("@xterm/xterm/css/xterm.css"),
+    join(dist, "renderer/xterm.css"),
   ),
 ]);

@@ -3,12 +3,11 @@
 export interface Measurement {
   startupMs: number;
   memoryMb: number;
+  /** From clicking a session until its conversation and changes are drawn. */
+  openMs: number;
 }
 
-export interface Budget {
-  startupMs: number;
-  memoryMb: number;
-}
+export type Budget = Measurement;
 
 export function overBudget(measured: Measurement, budget: Budget): string[] {
   const problems: string[] = [];
@@ -20,6 +19,11 @@ export function overBudget(measured: Measurement, budget: Budget): string[] {
   if (measured.memoryMb > budget.memoryMb) {
     problems.push(
       `the app used ${String(measured.memoryMb)} MB, over the budget of ${String(budget.memoryMb)} MB`,
+    );
+  }
+  if (measured.openMs > budget.openMs) {
+    problems.push(
+      `opening a session took ${String(measured.openMs)} ms, over the budget of ${String(budget.openMs)} ms`,
     );
   }
   return problems;
