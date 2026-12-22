@@ -1357,6 +1357,14 @@ await test(
       ...agentFlag,
     );
     const four = await client(await fourth.ready);
+    // Woken without a prompt, as when a person starts typing (decision 0068).
+    send(four.socket, { type: "wakeAgent", request: 70, session: session.id });
+    const woken = await four.until(
+      "sessionChanged",
+      (m) => m.session.id === session.id && m.session.active,
+    );
+    assert.equal(woken.message.session.busy, false, "no turn was started");
+    assert.deepEqual(entries(woken.seen, session.id), []);
     const loaded = await prompted(
       four.socket,
       four.until,
@@ -1376,6 +1384,21 @@ await test(
     );
     send(four.socket, { type: "stop" });
     assert.equal(await fourth.exited, 0);
+
+    // A prompt sent while the agent is being woken uses that agent. A second one would bring a
+    // second note, and nothing would stop the first.
+    const fifth = startDaemonWith(
+      { SENTA_FAKE_AGENT_NO_RESUME: "1" },
+      restartDataDir,
+      ...agentFlag,
+    );
+    const five = await client(await fifth.ready);
+    send(five.socket, { type: "wakeAgent", request: 71, session: session.id });
+    send(five.socket, { type: "wakeAgent", request: 72, session: session.id });
+    const once = await prompted(five.socket, five.until, session.id, "whoami");
+    assert.equal(once.said.split(" ")[1], "2", "one note, then the text");
+    send(five.socket, { type: "stop" });
+    assert.equal(await fifth.exited, 0);
   },
 );
 

@@ -36,6 +36,7 @@ export function Sidebar({
   selected,
   connection,
   onSelect,
+  onApproach,
   onNew,
   onHide,
 }: {
@@ -43,6 +44,8 @@ export function Sidebar({
   selected: Selection | undefined;
   connection: Connection;
   onSelect: (selection: Selection) => void;
+  /** The pointer or the focus reached a session that is not open, which is likely opened next. */
+  onApproach: (session: Session) => void;
   /** Starts a new session, in `project` if given. */
   onNew: (project?: string) => void;
   onHide: () => void;
@@ -148,6 +151,7 @@ export function Sidebar({
                       session={session}
                       selected={selected}
                       onSelect={onSelect}
+                      onApproach={onApproach}
                     />
                   ))}
                 </ul>
@@ -177,16 +181,24 @@ function SessionRows({
   session,
   selected,
   onSelect,
+  onApproach,
 }: {
   session: Session;
   selected: Selection | undefined;
   onSelect: (selection: Selection) => void;
+  onApproach: (session: Session) => void;
 }) {
   const open = selected?.session === session.id;
   const chosen = open && selected.subagent === undefined;
   const rows = subagentRows(session, open);
+  // An open session has what it shows, and may show other changes than the ones asked for here.
+  const approach = (): void => {
+    if (!open) {
+      onApproach(session);
+    }
+  };
   return (
-    <li>
+    <li onPointerEnter={approach} onFocus={approach}>
       <button
         className={chosen ? "side-row session chosen" : "side-row session"}
         aria-current={chosen}

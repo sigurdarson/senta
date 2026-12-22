@@ -509,6 +509,9 @@ async fn carry_out(
             request,
             none(sessions.start(request, project, base, agent).await),
         ),
+        ClientMessage::WakeAgent { request, session } => {
+            (request, none(sessions.wake(&session).await))
+        }
         ClientMessage::StopPreview { request, session } => {
             (request, none(sessions.stop_preview(&session).await))
         }
