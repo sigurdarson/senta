@@ -1,6 +1,6 @@
-// Runs the smoke test: launches the app three times, each with its own temporary data folder that is
-// removed once Electron has fully exited, then checks the median startup time and memory against the
-// budgets. Every launch must connect and report no errors. The median means one stalled CI machine
+// Runs the smoke test: makes a session with the real daemon, then launches the app three times, each
+// with its own temporary data folder that is removed once Electron has fully exited, and opens that
+// session. Checks the median startup time, memory and time to open the session against the budgets. Every launch must connect and report no errors. The median means one stalled CI machine
 // cannot fail the check, while a real regression, which slows every launch, still does (decision 0026).
 
 import { spawn } from "node:child_process";
@@ -12,6 +12,7 @@ import { createInterface } from "node:readline";
 import budgets from "./budgets.json" with { type: "json" };
 import { median, overBudget, type Measurement } from "./src/budgets.ts";
 import { forThisPlatform, platformName } from "./src/platform.ts";
+import { seedSession } from "./src/smoke-session.ts";
 
 const LAUNCHES = 3;
 // CI sets this on Linux, whose machines have no graphics card. Without it, Chromium usually ran with no
@@ -28,15 +29,21 @@ function parseResult(line: string): Measurement | undefined {
     value !== null &&
     "startupMs" in value &&
     "memoryMb" in value &&
+    "openMs" in value &&
     typeof value.startupMs === "number" &&
-    typeof value.memoryMb === "number"
+    typeof value.memoryMb === "number" &&
+    typeof value.openMs === "number"
   ) {
-    return { startupMs: value.startupMs, memoryMb: value.memoryMb };
+    return {
+      startupMs: value.startupMs,
+      memoryMb: value.memoryMb,
+      openMs: value.openMs,
+    };
   }
   return undefined;
 }
 
-async function launch(): Promise<Measurement | undefined> {
+async function launch(daemonData: string): Promise<Measurement | undefined> {
   const dataDir = mkdtempSync(join(tmpdir(), "senta-smoke-"));
   const child = spawn(
     process.execPath,
@@ -45,6 +52,7 @@ async function launch(): Promise<Measurement | undefined> {
       import.meta.dirname,
       "--smoke-test",
       `--smoke-test-data=${dataDir}`,
+      `--smoke-test-daemon-data=${daemonData}`,
       ...(DISABLE_GPU ? ["--disable-gpu"] : []),
     ],
     {
@@ -68,7 +76,7 @@ async function launch(): Promise<Measurement | undefined> {
   const code = await exited;
   // The daemon outlives the app, so the app stops it at the end of a smoke test. A daemon that
   // stopped removed its connection file; one still there means a daemon may still be running.
-  const leftRunning = existsSync(join(dataDir, "daemon", "daemon.json"));
+  const leftRunning = existsSync(join(daemonData, "daemon.json"));
   if (leftRunning) {
     console.error("smoke test: the daemon's connection file is still there");
   }
@@ -76,15 +84,17 @@ async function launch(): Promise<Measurement | undefined> {
   return code === 0 && !leftRunning ? result : undefined;
 }
 
-async function main(): Promise<number> {
+/** Launches the app against the session in `daemonData`, and checks the medians. */
+async function measure(daemonData: string): Promise<number> {
   const startupBudget = forThisPlatform(budgets.startupMs);
-  if (startupBudget === undefined) {
-    console.error(`smoke test: no startup budget for ${platformName()}`);
+  const openBudget = forThisPlatform(budgets.openMs);
+  if (startupBudget === undefined || openBudget === undefined) {
+    console.error(`smoke test: no budgets for ${platformName()}`);
     return 1;
   }
   const results: Measurement[] = [];
   for (let run = 1; run <= LAUNCHES; run += 1) {
-    const result = await launch();
+    const result = await launch(daemonData);
     if (result === undefined) {
       console.error(
         `smoke test: launch ${String(run)} of ${String(LAUNCHES)} failed`,
@@ -96,18 +106,35 @@ async function main(): Promise<number> {
   const measured = {
     startupMs: median(results.map((result) => result.startupMs)),
     memoryMb: median(results.map((result) => result.memoryMb)),
+    openMs: median(results.map((result) => result.openMs)),
   };
   console.log(
-    `smoke test: median of ${String(LAUNCHES)} launches: startup ${String(measured.startupMs)} ms, memory ${String(measured.memoryMb)} MB`,
+    `smoke test: median of ${String(LAUNCHES)} launches: startup ${String(measured.startupMs)} ms, memory ${String(measured.memoryMb)} MB, opening a session ${String(measured.openMs)} ms`,
   );
   const problems = overBudget(measured, {
     startupMs: startupBudget,
     memoryMb: budgets.memoryMb,
+    openMs: openBudget,
   });
   for (const problem of problems) {
     console.error(`smoke test: over budget: ${problem}`);
   }
   return problems.length === 0 ? 0 : 1;
+}
+
+async function main(): Promise<number> {
+  const folder = mkdtempSync(join(tmpdir(), "senta-smoke-session-"));
+  try {
+    const started = performance.now();
+    const daemonData = join(folder, "daemon");
+    await seedSession(daemonData, join(folder, "project"));
+    console.log(
+      `smoke test: made the session to open in ${String(Math.round(performance.now() - started))} ms`,
+    );
+    return await measure(daemonData);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 }
 
 process.exitCode = await main();

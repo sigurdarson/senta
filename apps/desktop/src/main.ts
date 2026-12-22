@@ -34,6 +34,7 @@ import {
 } from "./bridge.ts";
 import { describeError, startErrorReporting } from "./error-reporting.ts";
 import { executableName, windowFrame } from "./platform.ts";
+import { openFirstSession } from "./smoke-open.ts";
 
 const SCHEME = "app";
 const SMOKE_TEST = process.argv.includes("--smoke-test");
@@ -75,6 +76,13 @@ const dataDir =
 if (dataDir !== undefined) {
   app.setPath("userData", dataDir);
 }
+// A daemon for a given data folder keeps its data there, never in the real one. A smoke test gives
+// the daemon's folder itself, which holds the session it opens.
+const daemonData =
+  process.argv
+    .find((arg) => arg.startsWith("--smoke-test-daemon-data="))
+    ?.slice("--smoke-test-daemon-data=".length) ??
+  (dataDir === undefined ? undefined : join(dataDir, "daemon"));
 const reporter = startErrorReporting();
 
 process.on("uncaughtException", (error) => {
@@ -109,9 +117,7 @@ let stopping = false;
  * cases look the same from here.
  */
 function startDaemon(): { process: Daemon; ready: Promise<DaemonReady> } {
-  // A daemon for a given data folder keeps its data there, never in the real one.
-  const dataArgs =
-    dataDir === undefined ? [] : ["--data-dir", join(dataDir, "daemon")];
+  const dataArgs = daemonData === undefined ? [] : ["--data-dir", daemonData];
   // Detached, so it keeps running when this app quits and is not stopped with it by a terminal.
   // Its output is not kept: nothing here would read it once the app has quit, and a write to a
   // closed pipe would fail. A smoke test shows it, and stops the daemon before it exits.
@@ -352,7 +358,7 @@ async function main(): Promise<void> {
       console.error("smoke test: the page did not connect in time");
       void finish(1);
     }, SMOKE_TEST_TIMEOUT_MS);
-    ipcMain.on(CHANNELS.status, (_event, status: unknown) => {
+    ipcMain.on(CHANNELS.status, (event, status: unknown) => {
       clearTimeout(timeout);
       if (!isConnectionStatus(status)) {
         console.error("smoke test: the page sent an invalid status");
@@ -375,9 +381,23 @@ async function main(): Promise<void> {
       console.log(
         `smoke test: connection steps: address ${String(status.steps.address)} ms, socket open ${String(status.steps.open)} ms, welcome ${String(status.steps.welcome)} ms`,
       );
-      // smoke.ts reads this line from each launch and checks the median against the budgets.
-      console.log(`${SMOKE_RESULT_PREFIX}${JSON.stringify(measured)}`);
-      void finish(0);
+      // Startup is measured by now, so opening a session cannot add to it.
+      event.sender
+        .executeJavaScript(`(${openFirstSession.toString()})()`)
+        .then((openMs: unknown) => {
+          console.log(`smoke test: opened a session in ${String(openMs)} ms`);
+          // smoke.ts reads this line from each launch and checks the median against the budgets.
+          console.log(
+            `${SMOKE_RESULT_PREFIX}${JSON.stringify({ ...measured, openMs })}`,
+          );
+          void finish(0);
+        })
+        .catch((error: unknown) => {
+          console.error(
+            `smoke test: could not open a session: ${String(error)}`,
+          );
+          void finish(1);
+        });
     });
   }
 
