@@ -126,8 +126,8 @@ fn options(mut args: impl Iterator<Item = OsString>) -> Result<Options, String> 
     Ok(options)
 }
 
-/// Prints how long each startup and handshake step took, when `SENTA_TIMINGS` is set, as the smoke
-/// test does. It names steps and times only, never values.
+/// Prints how long a step took, such as one of starting up or working out changes, when
+/// `SENTA_TIMINGS` is set, as the smoke test does. It names steps and times only, never values.
 fn timing(step: &str, since: std::time::Instant) {
     if std::env::var_os("SENTA_TIMINGS").is_some() {
         eprintln!("daemon timing: {step} {} ms", since.elapsed().as_millis());
@@ -481,13 +481,15 @@ async fn changes(
     from: String,
     to: String,
 ) -> Result<Option<DaemonMessage>, String> {
-    let files = sessions.changes(&session, &from, &to).await?;
+    let asked = std::time::Instant::now();
+    let files = sessions.changes(&session, &from, &to).await;
+    timing("changes worked out", asked);
     Ok(Some(DaemonMessage::Changes {
         request,
         session,
         from,
         to,
-        files,
+        files: files?,
     }))
 }
 

@@ -24,7 +24,7 @@ The smoke test on Linux CI therefore runs with the GPU disabled. Chromium then s
 ## Not covered yet
 
 - The daemon's own memory. It is small today, and measuring another process's memory needs a cross-platform method, which will be added when the daemon does real work.
-- Time to open a workspace. Workspaces arrive in Phase 2, and so does their budget.
+- Time to open a workspace. Workspaces arrive in Phase 2, and so does their budget. It was added in Phase 4, for opening a session, by 0065.
 
 ## Alternatives rejected
 
