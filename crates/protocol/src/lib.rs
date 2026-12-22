@@ -61,6 +61,9 @@ pub enum ClientMessage {
         session: String,
         text: String,
     },
+    /// Starts a session's agent if it is not running, as a prompt is about to need it. Answered only
+    /// if that fails; `sessionChanged` says when it runs. See docs/decisions/0068.
+    WakeAgent { request: u32, session: String },
     /// Asks the agent to end the session's current turn early.
     Cancel { request: u32, session: String },
     /// Stops the session's agent and removes its copy, with everything in it.

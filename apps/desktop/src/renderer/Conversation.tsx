@@ -522,6 +522,15 @@ function Composer({ client, session }: { client: Client; session: Session }) {
           aria-label="Message"
           placeholder="Message the agent"
           onChange={(event) => {
+            // The agent starts while the prompt is written, so sending it need not wait for that
+            // (decision 0068).
+            if (text === "" && !session.active) {
+              client.send((request) => ({
+                type: "wakeAgent",
+                request,
+                session: session.id,
+              }));
+            }
             setText(event.target.value);
           }}
           onKeyDown={(event) => {
