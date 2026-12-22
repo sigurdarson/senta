@@ -358,7 +358,7 @@ mod tests {
     const PIDS: &str = "SENTA_PROCESS_PIDS";
 
     fn helper_command(role: &str, pids: &Path) -> std::process::Command {
-        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        let mut command = platform::command(std::env::current_exe().unwrap());
         command
             .args([
                 "processes::tests::helper",

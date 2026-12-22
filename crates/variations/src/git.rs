@@ -3,7 +3,9 @@
 //! (finding 0029) and other platforms ignore.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
+
+use crate::platform;
 
 /// Variables that tell git which repository to use, from `git rev-parse --local-env-vars`. Git sets
 /// several of them for hooks, so a daemon or test started from a hook would otherwise act on that
@@ -31,7 +33,7 @@ const REPOSITORY_VARIABLES: &[&str] = &[
 /// # Errors
 /// If git cannot be started or exits with a failure, described with its error output.
 pub fn run(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let mut command = Command::new("git");
+    let mut command = platform::command("git");
     for variable in REPOSITORY_VARIABLES {
         command.env_remove(variable);
     }

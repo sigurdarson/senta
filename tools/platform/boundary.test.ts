@@ -1,5 +1,6 @@
 // Enforces the platform boundary in Rust: only platform.rs files may name an operating system, a path
-// separator, or OS-specific std modules. TypeScript is covered by the lint rules in eslint.config.js.
+// separator, or OS-specific std modules, and only they may make a command, so that no program opens a
+// console window on Windows (decision 0067). TypeScript is covered by the lint rules in eslint.config.js.
 
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -9,6 +10,10 @@ import { test } from "node:test";
 const root = join(import.meta.dirname, "..", "..");
 const PLATFORM_SPECIFIC =
   /\btarget_os\b|\btarget_family\b|cfg!?\(\s*(?:not\(\s*)?(?:windows|unix)\b|std::env::consts\b|\bMAIN_SEPARATOR\b|std::os::/;
+
+// Test programs under a crate's tests folder are not part of the daemon, so they may.
+const MAKES_COMMAND = /\bCommand::new\(/;
+const TEST_PROGRAM = /[\\/]tests[\\/]/;
 
 function rustFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((entry) => {
@@ -22,6 +27,7 @@ function rustFiles(dir: string): string[] {
 
 export function violations(
   files: readonly { path: string; text: string }[],
+  pattern: RegExp = PLATFORM_SPECIFIC,
 ): string[] {
   return files
     .filter((file) => basename(file.path) !== "platform.rs")
@@ -29,7 +35,7 @@ export function violations(
       file.text
         .split("\n")
         .flatMap((line, index) =>
-          PLATFORM_SPECIFIC.test(line)
+          pattern.test(line)
             ? [`${file.path}:${String(index + 1)}: ${line.trim()}`]
             : [],
         ),
@@ -55,4 +61,12 @@ await test("no Rust outside platform.rs assumes an operating system", () => {
     text: readFileSync(path, "utf8"),
   }));
   assert.deepEqual(violations(files), []);
+  assert.deepEqual(
+    violations(
+      files.filter((file) => !TEST_PROGRAM.test(file.path)),
+      MAKES_COMMAND,
+    ),
+    [],
+    "make it with platform::command, which opens no console window",
+  );
 });
