@@ -34,7 +34,7 @@ import {
 } from "./bridge.ts";
 import { describeError, startErrorReporting } from "./error-reporting.ts";
 import { executableName, windowFrame } from "./platform.ts";
-import { openFirstSession } from "./smoke-open.ts";
+import { isOpening, openFirstSession } from "./smoke-open.ts";
 
 const SCHEME = "app";
 const SMOKE_TEST = process.argv.includes("--smoke-test");
@@ -384,8 +384,14 @@ async function main(): Promise<void> {
       // Startup is measured by now, so opening a session cannot add to it.
       event.sender
         .executeJavaScript(`(${openFirstSession.toString()})()`)
-        .then((openMs: unknown) => {
-          console.log(`smoke test: opened a session in ${String(openMs)} ms`);
+        .then((opening: unknown) => {
+          if (!isOpening(opening)) {
+            throw new Error("the page sent an invalid measurement");
+          }
+          const openMs = Math.max(opening.conversation, opening.changes);
+          console.log(
+            `smoke test: opened a session in ${String(openMs)} ms: conversation ${String(opening.conversation)} ms, changes ${String(opening.changes)} ms`,
+          );
           // smoke.ts reads this line from each launch and checks the median against the budgets.
           console.log(
             `${SMOKE_RESULT_PREFIX}${JSON.stringify({ ...measured, openMs })}`,
