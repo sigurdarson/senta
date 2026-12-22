@@ -2,6 +2,8 @@
 
 export { PROTOCOL_VERSION } from "./generated.ts";
 export type {
+  Ask,
+  AskOption,
   ChangeKind,
   ChangedFile,
   FileChange,

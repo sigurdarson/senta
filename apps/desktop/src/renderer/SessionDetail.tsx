@@ -189,13 +189,15 @@ function StatusRow({
   return (
     <footer className="status-row">
       <span className={`status-${state}`}>
-        {state === "working"
-          ? `${session.agent} is working`
-          : state === "ready"
-            ? `${session.agent} is ready`
-            : state === "failed"
-              ? "The preview failed"
-              : `${session.agent} starts with the next prompt`}
+        {state === "blocked"
+          ? `${session.agent} is waiting for you`
+          : state === "working"
+            ? `${session.agent} is working`
+            : state === "ready"
+              ? `${session.agent} is ready`
+              : state === "failed"
+                ? "The preview failed"
+                : `${session.agent} starts with the next prompt`}
       </span>
       <span className="sep">·</span>
       <span>

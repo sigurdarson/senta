@@ -23,6 +23,7 @@ function session(...snapshots: string[]): Session {
     forkedFrom: null,
     title: null,
     preview: { type: "stopped" },
+    asks: [],
     subagents: [],
     snapshots: snapshots.map((id) => ({
       id,

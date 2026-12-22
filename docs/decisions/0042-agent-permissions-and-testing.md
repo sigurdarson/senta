@@ -1,6 +1,6 @@
 # 0042 Agent permission requests and how agent sessions are tested
 
-Status: accepted, 2026-12-04
+Status: accepted, 2026-12-04. The person is asked since 0069.
 
 ## Context
 

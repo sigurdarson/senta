@@ -3,6 +3,9 @@
 //!
 //! - `say <text>` streams the text back as two message chunks.
 //! - `write <path> <text>` asks permission to edit the path, and writes the text there if allowed.
+//! - `run <command>` asks permission to run the command, and says which answer it got. It never runs
+//!   anything.
+//! - `withdraw <command>` asks the same, and takes the question back at once.
 //! - `wait` does nothing until the turn is cancelled.
 //! - `sleep <milliseconds>` ends the turn after that long, as a slow agent would.
 //! - `linger` makes it keep running after its input closes, as a stuck agent would, so a test can
@@ -10,6 +13,7 @@
 //! - `whoami` says which session the prompt was for, and how many texts the prompt held.
 //! - `delegate <text>` starts a sub-agent that says the text and starts a sub-agent of its own, as
 //!   agents that delegate do, if the client offered sub-agents. Otherwise it says it cannot.
+//! - `delegate-run <command>` starts a sub-agent that asks permission to run the command.
 //!
 //! After its first prompt it names the session, as agents that title their sessions do: "Fake work:"
 //! and the prompt's first word.
@@ -242,6 +246,9 @@ impl<L: Iterator<Item = std::io::Result<String>>> Agent<L> {
                 );
                 StopReason::EndTurn
             }
+            "run" => self.ask_to_run(session, session, rest),
+            "withdraw" => self.ask_and_withdraw(session, rest),
+            "delegate-run" => self.delegate_run(session, rest),
             "delegate" if self.subagents => {
                 delegate(session, rest);
                 StopReason::EndTurn
@@ -311,13 +318,56 @@ impl<L: Iterator<Item = std::io::Result<String>>> Agent<L> {
         );
     }
 
+    /// Asks, as `asking`, to run `command`, and says in `session` what the answer was.
+    fn ask_to_run(&mut self, session: &SessionId, asking: &SessionId, command: &str) -> StopReason {
+        match self
+            .ask(&may_run(asking, command))
+            .map(|answer| answer.outcome)
+        {
+            Some(RequestPermissionOutcome::Selected(selected)) => {
+                say(session, &format!("answered {}", selected.option_id));
+                StopReason::EndTurn
+            }
+            _ => StopReason::Cancelled,
+        }
+    }
+
+    fn ask_and_withdraw(&mut self, session: &SessionId, command: &str) -> StopReason {
+        let number = self.request(&may_run(session, command));
+        send(&json!({
+            "jsonrpc": "2.0", "method": "$/cancel_request", "params": { "requestId": number },
+        }));
+        say(session, "withdrew");
+        StopReason::EndTurn
+    }
+
+    /// A sub-agent that asks to run `command`, on its own session.
+    fn delegate_run(&mut self, session: &SessionId, command: &str) -> StopReason {
+        let helper = SessionId::new(format!("{session}-runner"));
+        let announce = |state| {
+            let runner = SubagentUpdate::new(helper.clone());
+            let runner = runner.title("Runner").state(state);
+            update(session, SessionUpdate::SubagentUpdate(runner));
+        };
+        announce(StateUpdate::Running(RunningStateUpdate::new()));
+        let stop = self.ask_to_run(session, &helper, command);
+        announce(StateUpdate::Idle(IdleStateUpdate::new()));
+        stop
+    }
+
+    /// Asks the client for permission. Returns the request's number, which its answer carries.
+    fn request(&mut self, asked: &RequestPermissionRequest) -> i64 {
+        self.next_id += 1;
+        send(&json!({
+            "jsonrpc": "2.0", "id": self.next_id, "method": "session/request_permission",
+            "params": asked,
+        }));
+        self.next_id
+    }
+
     /// Asks the client for permission and waits for its answer.
     fn ask(&mut self, asked: &RequestPermissionRequest) -> Option<RequestPermissionResponse> {
-        self.next_id += 1;
-        let id = self.next_id;
-        send(&json!({
-            "jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": asked,
-        }));
+        let id = self.request(asked);
         loop {
             let mut message = self.next_message()?;
             if message.get("id").and_then(Value::as_i64) == Some(id)
@@ -327,6 +377,22 @@ impl<L: Iterator<Item = std::io::Result<String>>> Agent<L> {
             }
         }
     }
+}
+
+/// A request to run `command`, with the kinds of answers agents offer.
+fn may_run(session: &SessionId, command: &str) -> RequestPermissionRequest {
+    let fields = ToolCallUpdateFields::new()
+        .kind(ToolKind::Execute)
+        .title(command.to_owned());
+    RequestPermissionRequest::new(
+        session.clone(),
+        ToolCallUpdate::new("run-1", fields),
+        vec![
+            PermissionOption::new("allow", "Allow", PermissionOptionKind::AllowOnce),
+            PermissionOption::new("always", "Always allow", PermissionOptionKind::AllowAlways),
+            PermissionOption::new("reject", "Reject", PermissionOptionKind::RejectOnce),
+        ],
+    )
 }
 
 /// A sub-agent that says `text` and starts one of its own, which reads a file, each reported on its

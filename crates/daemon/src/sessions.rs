@@ -18,15 +18,15 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use agents::acp::{
     AgentNotification, AgentRequest, AgentResponse, CancelNotification, ClientCapabilities,
     ClientRequest, ClientResponse, ContentBlock, ContentChunk, Error as AcpError,
-    InitializeRequest, LoadSessionRequest, NewSessionRequest, PromptRequest,
-    RequestPermissionOutcome, ResumeSessionRequest, SessionId, SessionUpdate, StateUpdate,
+    InitializeRequest, LoadSessionRequest, NewSessionRequest, PromptRequest, RequestId,
+    RequestPermissionRequest, ResumeSessionRequest, SessionId, SessionUpdate, StateUpdate,
     StopReason, SubagentCapabilities, SubagentUpdate, TextContent, ToolCallStatus,
 };
 use agents::{Incoming, Link, MaybeUndefined, ProtocolVersion, permission};
@@ -40,6 +40,7 @@ use variations::{
 };
 
 use crate::Hold;
+use crate::asks::{self, Open, Titles};
 use crate::terminals::Terminals;
 use crate::transcript::{self, Transcript};
 
@@ -113,6 +114,8 @@ struct Live {
     /// Held while the agent is started, so a prompt that comes meanwhile waits for that agent
     /// rather than start another (decision 0068).
     starting: Arc<tokio::sync::Mutex<()>>,
+    /// What its agent waits for the person to decide, each also shown in `info`.
+    asks: Vec<Open>,
     /// The agent's own id for the session, kept so it can be resumed after the agent restarts.
     agent_session: Option<String>,
     turns: u32,
@@ -122,6 +125,18 @@ struct Live {
     /// here instead of sent, so it can never reach the agent before the prompt it cancels.
     sent: bool,
     cancelled: bool,
+}
+
+impl Live {
+    /// Takes the asks that match, so that whoever takes one is the only one to answer it.
+    fn take_asks(&mut self, matches: impl Fn(&Open) -> bool) -> Vec<Open> {
+        let (taken, left) = std::mem::take(&mut self.asks)
+            .into_iter()
+            .partition(|ask| matches(ask));
+        self.asks = left;
+        self.info.asks = self.asks.iter().map(|ask| ask.shown.clone()).collect();
+        taken
+    }
 }
 
 /// The wait for the agent's answer to a turn's prompt, which has already been sent.
@@ -142,6 +157,8 @@ pub struct Sessions {
     holds: Arc<watch::Sender<usize>>,
     closing: AtomicBool,
     terminals: Arc<Terminals>,
+    /// How many times an agent has asked the person, to tell those requests apart.
+    asked: AtomicU64,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -189,6 +206,7 @@ impl Sessions {
             events,
             holds,
             closing: AtomicBool::new(false),
+            asked: AtomicU64::new(0),
         })
     }
 
@@ -255,6 +273,7 @@ impl Sessions {
                 title: record.title,
                 preview: Preview::Stopped,
                 snapshots: taken,
+                asks: vec![],
                 subagents,
             };
             live.insert(
@@ -267,6 +286,7 @@ impl Sessions {
                     preparing: false,
                     agent: None,
                     starting: Arc::default(),
+                    asks: vec![],
                     agent_session: record.agent_session,
                     turns: record.turns,
                     notes: vec![],
@@ -519,6 +539,7 @@ impl Sessions {
             title: None,
             preview: Preview::Stopped,
             snapshots: taken.into_iter().map(snapshot).collect(),
+            asks: vec![],
             subagents: vec![],
         };
         lock(&self.live).insert(
@@ -531,6 +552,7 @@ impl Sessions {
                 preparing: false,
                 agent: Some(agent_process),
                 starting: Arc::default(),
+                asks: vec![],
                 agent_session: Some(agent_session),
                 turns: 0,
                 notes: if forked_from.is_some() {
@@ -740,6 +762,9 @@ impl Sessions {
                 Ok(answering) => answered(answering.await),
                 Err(outcome) => outcome,
             };
+            // The agent went on without an answer to anything it still asked for in this turn. What a
+            // sub-agent asks outlives the turn, as its work can.
+            this.drop_asks(&session, |ask| ask.shown.subagent.is_none());
             // Snapshotted before the turn is announced as over, so a client never sees a finished
             // turn without its snapshot. A cancelled or failed turn may still have changed files.
             let snapshots = Arc::clone(&this.snapshots);
@@ -1191,7 +1216,86 @@ impl Sessions {
                     CancelNotification::new(agent.acp_session.clone()),
                 ));
         }
+        drop(live);
+        // Stopping a turn answers everything its agents wait for, as the protocol asks.
+        self.drop_asks(session, |_| true);
         Ok(())
+    }
+
+    /// Decides on what an agent asks permission for, or leaves it to the person (decision 0069).
+    fn permission(
+        &self,
+        session: &str,
+        copy: &Path,
+        transcript: &Mutex<Transcript>,
+        link: &Arc<Link>,
+        number: RequestId,
+        request: RequestPermissionRequest,
+    ) {
+        let lane = self.lane(session, &request.session_id.to_string());
+        let (response, allowed) = match permission::decide(&request, copy) {
+            permission::Decision::Allow(response) => (response, true),
+            permission::Decision::Refuse(response) => (response, false),
+            permission::Decision::Ask => {
+                let id = self.asked.fetch_add(1, Ordering::Relaxed).to_string();
+                let link = Arc::clone(link);
+                let open = Open::new(id, lane, request, number, link, copy, &lock(transcript));
+                if let Some(found) = lock(&self.live).get_mut(session) {
+                    found.info.asks.push(open.shown.clone());
+                    found.asks.push(open);
+                } else {
+                    open.respond(permission::cancelled());
+                }
+                self.changed(session);
+                return;
+            }
+        };
+        let entry = asks::decided(&request, allowed);
+        link.respond(
+            &number,
+            Ok(ClientResponse::RequestPermissionResponse(response)),
+        );
+        self.emit(session, transcript, from(lane, entry));
+    }
+
+    /// Gives an agent the person's answer to what it asked: one of the options it offered, or none,
+    /// which refuses it.
+    pub fn answer(&self, session: &str, ask: &str, option: Option<&str>) -> Result<(), String> {
+        let (open, response, allowed, transcript) = {
+            let mut live = lock(&self.live);
+            let found = live
+                .get_mut(session)
+                .ok_or_else(|| format!("no session {session}"))?;
+            let (response, allowed) = found
+                .asks
+                .iter()
+                .find(|open| open.shown.id == ask)
+                .ok_or("the agent no longer waits for an answer to that")?
+                .chosen(option)
+                .ok_or("the agent did not offer that answer")?;
+            let open = found.take_asks(|open| open.shown.id == ask).pop();
+            let open = open.ok_or("the agent no longer waits for an answer to that")?;
+            (open, response, allowed, Arc::clone(&found.transcript))
+        };
+        open.respond(response);
+        let entry = from(open.shown.subagent.clone(), open.decided(allowed));
+        self.emit(session, &transcript, entry);
+        self.changed(session);
+        Ok(())
+    }
+
+    /// Stops waiting for the person to decide on the asks that match, without allowing them.
+    fn drop_asks(&self, session: &str, matches: impl Fn(&Open) -> bool) {
+        let dropped = lock(&self.live)
+            .get_mut(session)
+            .map_or_else(Vec::new, |found| found.take_asks(matches));
+        if dropped.is_empty() {
+            return;
+        }
+        for open in dropped {
+            open.respond(permission::cancelled());
+        }
+        self.changed(session);
     }
 
     /// Stops a session's agent and removes its copy.
@@ -1439,29 +1543,18 @@ impl Sessions {
             tree,
             replaying,
         } = served;
+        let mut titles = Titles::default();
         while let Some(message) = incoming.recv().await {
             match message {
                 Incoming::Request {
                     id,
-                    request: AgentRequest::RequestPermissionRequest(asked),
+                    request: AgentRequest::RequestPermissionRequest(mut asked),
                 } => {
-                    let answer = permission::answer(&asked, &copy);
-                    let allowed = permission::judge(&asked, &copy) == permission::Verdict::Allow
-                        && matches!(answer.outcome, RequestPermissionOutcome::Selected(_));
-                    link.respond(&id, Ok(ClientResponse::RequestPermissionResponse(answer)));
-                    let lane = self.lane(&session, &asked.session_id.to_string());
-                    self.emit(
-                        &session,
-                        &transcript,
-                        from(
-                            lane,
-                            TranscriptEntry::Permission {
-                                tool_call: asked.tool_call.tool_call_id.to_string(),
-                                title: asked.tool_call.fields.title.clone(),
-                                allowed,
-                            },
-                        ),
-                    );
+                    titles.fill(&mut asked);
+                    self.permission(&session, &copy, &transcript, &link, id, asked);
+                }
+                Incoming::Withdrawn(id) => {
+                    self.drop_asks(&session, |ask| ask.is(&link, &id));
                 }
                 // No other capability is offered, so the agent should not ask for one.
                 Incoming::Request { id, .. } => {
@@ -1471,6 +1564,7 @@ impl Sessions {
                     // A sub-agent reports on its own session, over the same connection
                     // (decision 0058).
                     let lane = self.lane(&session, &notification.session_id.to_string());
+                    titles.note(&notification);
                     match notification.update {
                         // The agent's own name for what the session is about (decision 0055).
                         SessionUpdate::SessionInfoUpdate(info) if lane.is_none() => {
@@ -1504,6 +1598,7 @@ impl Sessions {
                     .is_some_and(|agent| Arc::ptr_eq(&agent.tree, &tree));
                 if ours {
                     found.info.active = false;
+                    found.take_asks(|_| true);
                     // With its agent gone, none of its sub-agents is working any more.
                     for subagent in &mut found.info.subagents {
                         subagent.state = SubagentState::Idle;

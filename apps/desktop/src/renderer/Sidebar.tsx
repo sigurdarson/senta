@@ -25,6 +25,7 @@ export interface Selection {
 
 /** Which state a folded project shows: the one that most needs looking at. */
 const URGENCY: readonly SessionState[] = [
+  "blocked",
   "failed",
   "working",
   "ready",
@@ -210,7 +211,11 @@ function SessionRows({
         <span className="label">{sessionLabel(session)}</span>
         <span
           className={`dot ${sessionState(session)}`}
-          title={sessionState(session)}
+          title={
+            sessionState(session) === "blocked"
+              ? "waiting for you"
+              : sessionState(session)
+          }
         />
       </button>
       {rows.length > 0 && (
