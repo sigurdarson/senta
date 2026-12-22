@@ -448,7 +448,8 @@ await test(
       { type: "turnEnd", changes: null },
       "a turn that changed nothing says so",
     );
-    const before = said.snapshots.at(-1);
+    assert.deepEqual(said.snapshots, [], "nothing changed before or in it");
+    const before = session.snapshots[0];
     const taken = inside.snapshots[0];
     assert.ok(before !== undefined && taken !== undefined);
     assert.deepEqual(inside.entries.at(-1), {
@@ -486,10 +487,8 @@ await test(
       from: first.id,
       to: latest.id,
     });
-    // The fake agent's own process-id file is a change too; it is not what this checks.
-    const files = (
-      await until("changes", (m) => m.request === 33)
-    ).message.files.filter((file) => file.path !== "fake-agent.pid");
+    const files = (await until("changes", (m) => m.request === 33)).message
+      .files;
     assert.deepEqual(
       files.map((file) => [file.path, file.kind, file.additions]),
       [
@@ -513,6 +512,40 @@ await test(
     assert.match(
       (await until("failed", (m) => m.request === 34)).message.reason,
       /no snapshot/,
+    );
+    // A person's own edits between turns are snapshotted before the next prompt is sent, so they
+    // are not taken for the agent's, which is told of them (decision 0070).
+    writeFileSync(join(copy, "senta-round-trip.txt"), "by hand");
+    const after = await turn(35, "write senta-round-trip.txt by the agent");
+    assert.deepEqual(
+      after.snapshots.map((snapshot) => snapshot.label),
+      ["before turn 5", "turn 5"],
+    );
+    const byHand = after.snapshots[0];
+    assert.ok(byHand !== undefined);
+    const ended = after.entries.at(-1);
+    assert.ok(ended?.type === "turnEnd");
+    assert.equal(ended.changes?.from, byHand.id);
+    send(socket, {
+      type: "restore",
+      request: 36,
+      session: id,
+      snapshot: byHand.id,
+    });
+    await until("restored", (m) => m.session === id);
+    assert.equal(
+      readFileSync(join(copy, "senta-round-trip.txt"), "utf8"),
+      "by hand",
+      "what the person wrote can be brought back",
+    );
+    writeFileSync(join(copy, "senta-round-trip.txt"), "inside");
+    const told = await turn(37, "whoami");
+    assert.match(
+      told.entries
+        .flatMap((entry) => (entry.type === "agentText" ? [entry.text] : []))
+        .join(""),
+      / 3$/,
+      "the agent was told of the restore and of the edit",
     );
     const outside = await turn(5, "write ../senta-round-trip.txt outside");
     assert.ok(
@@ -628,6 +661,20 @@ await test(
       (await until("turnEnded", (m) => m.session === id)).message.outcome,
       { type: "cancelled" },
     );
+    // Once the agent has the prompt, it is the agent that ends the turn.
+    send(socket, { type: "prompt", request: 52, session: id, text: "wait" });
+    await until(
+      "transcript",
+      (m) =>
+        m.session === id &&
+        m.entry.type === "toolCall" &&
+        m.entry.title === "Wait",
+    );
+    send(socket, { type: "cancel", request: 53, session: id });
+    assert.deepEqual(
+      (await until("turnEnded", (m) => m.session === id)).message.outcome,
+      { type: "cancelled" },
+    );
     // A cancel sent right after its prompt never reaches the agent first, which would leave the
     // turn running forever.
     for (let round = 0; round < 10; round += 1) {
@@ -650,6 +697,15 @@ await test(
     await closed(socket);
   },
 );
+
+/** The process id of the fake agent working in `copy`, which it keeps in the copy's git folder. */
+function agentPid(copy: string): number {
+  const gitDir = execFileSync("git", ["rev-parse", "--absolute-git-dir"], {
+    cwd: copy,
+    encoding: "utf8",
+  }).trim();
+  return Number(readFileSync(join(gitDir, "fake-agent.pid"), "utf8"));
+}
 
 /** A tiny project: a recipe that runs a server showing message.txt, which ends at /exit. */
 function previewProject(): string {
@@ -1024,12 +1080,7 @@ await test(
       agent: "fake",
     });
     const { session } = (await until("sessionStarted")).message;
-    const pid = Number(
-      readFileSync(
-        join(dataDir, "copies", session.id, "fake-agent.pid"),
-        "utf8",
-      ),
-    );
+    const pid = agentPid(join(dataDir, "copies", session.id));
     assert.ok(isAlive(pid), "the agent runs");
     // It will no longer exit when its input closes, so only the daemon stopping it ends it.
     send(socket, {
