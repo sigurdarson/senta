@@ -110,6 +110,9 @@ struct Live {
     preparing: bool,
     /// Present while the agent runs.
     agent: Option<Agent>,
+    /// Held while the agent is started, so a prompt that comes meanwhile waits for that agent
+    /// rather than start another (decision 0068).
+    starting: Arc<tokio::sync::Mutex<()>>,
     /// The agent's own id for the session, kept so it can be resumed after the agent restarts.
     agent_session: Option<String>,
     turns: u32,
@@ -263,6 +266,7 @@ impl Sessions {
                     preview: None,
                     preparing: false,
                     agent: None,
+                    starting: Arc::default(),
                     agent_session: record.agent_session,
                     turns: record.turns,
                     notes: vec![],
@@ -526,6 +530,7 @@ impl Sessions {
                 preview: None,
                 preparing: false,
                 agent: Some(agent_process),
+                starting: Arc::default(),
                 agent_session: Some(agent_session),
                 turns: 0,
                 notes: if forked_from.is_some() {
@@ -610,14 +615,22 @@ impl Sessions {
         }
     }
 
-    /// Starts a session's agent again, as its next prompt needs it, and resumes its conversation if
-    /// the agent can.
-    async fn wake(self: &Arc<Self>, session: &str) -> Result<(), String> {
+    /// Starts a session's agent unless it is running, as its next prompt needs it, and resumes its
+    /// conversation if the agent can.
+    pub async fn wake(self: &Arc<Self>, session: &str) -> Result<(), String> {
+        let starting = lock(&self.live)
+            .get(session)
+            .map(|live| Arc::clone(&live.starting))
+            .ok_or_else(|| format!("no session {session}"))?;
+        let _starting = starting.lock().await;
         let (agent, copy, transcript, resume) = {
             let live = lock(&self.live);
             let found = live
                 .get(session)
                 .ok_or_else(|| format!("no session {session}"))?;
+            if found.agent.is_some() {
+                return Ok(());
+            }
             (
                 found.info.agent.clone(),
                 found.copy.clone(),

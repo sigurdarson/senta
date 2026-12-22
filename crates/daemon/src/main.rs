@@ -473,6 +473,24 @@ fn handle(
     }
 }
 
+/// Works out what changed between two snapshots of a session, and answers with it.
+async fn changes(
+    sessions: &Arc<Sessions>,
+    request: u32,
+    session: String,
+    from: String,
+    to: String,
+) -> Result<Option<DaemonMessage>, String> {
+    let files = sessions.changes(&session, &from, &to).await?;
+    Ok(Some(DaemonMessage::Changes {
+        request,
+        session,
+        from,
+        to,
+        files,
+    }))
+}
+
 /// Carries out a request that takes a while. Returns its number and what to answer, if anything.
 async fn carry_out(
     sessions: &Arc<Sessions>,
@@ -489,6 +507,9 @@ async fn carry_out(
             request,
             none(sessions.start(request, project, base, agent).await),
         ),
+        ClientMessage::WakeAgent { request, session } => {
+            (request, none(sessions.wake(&session).await))
+        }
         ClientMessage::StopPreview { request, session } => {
             (request, none(sessions.stop_preview(&session).await))
         }
@@ -497,21 +518,7 @@ async fn carry_out(
             session,
             from,
             to,
-        } => {
-            let result = sessions.changes(&session, &from, &to).await;
-            (
-                request,
-                result.map(|files| {
-                    Some(DaemonMessage::Changes {
-                        request,
-                        session,
-                        from,
-                        to,
-                        files,
-                    })
-                }),
-            )
-        }
+        } => (request, changes(sessions, request, session, from, to).await),
         ClientMessage::Fork {
             request,
             session,
