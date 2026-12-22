@@ -45,13 +45,10 @@ export function SessionDetail({
   onOpenChanges: (from: string, to: string) => void;
 }) {
   const id = session.id;
-  const hasHistory = transcript !== undefined;
-  // A session's earlier turns are asked for once, when it is first shown.
+  // A session's earlier turns are asked for once, if they were not already before it was opened.
   useEffect(() => {
-    if (!hasHistory) {
-      client.send((request) => ({ type: "history", request, session: id }));
-    }
-  }, [client, id, hasHistory]);
+    client.requests.history(id);
+  }, [client, id]);
 
   return (
     <section className="centre" aria-label="Session">

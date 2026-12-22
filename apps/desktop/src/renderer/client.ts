@@ -8,6 +8,7 @@ import {
   type DaemonMessage,
 } from "@senta/protocol";
 import type { Bridge, ConnectionStatus } from "../bridge.ts";
+import { Requests } from "./requests.ts";
 import { apply, initial, type View } from "./view.ts";
 
 // Every message type the daemon sends. A record keyed by the type, so the compiler refuses to build
@@ -48,6 +49,8 @@ export class Client {
   readonly #listeners = new Set<() => void>();
   #socket: WebSocket | undefined;
   #next = 1;
+  /** What sessions show, asked for once each. */
+  readonly requests = new Requests((make) => this.send(make));
   /** Who shows each terminal, given its output as it comes. Kept out of the view: it is large. */
   readonly #terminals = new Map<string, Set<(data: string) => void>>();
 
@@ -147,6 +150,15 @@ export class Client {
         if (message.type === "terminalAttached") {
           this.#attaching.get(message.request)?.(message.data);
           this.#attaching.delete(message.request);
+          return;
+        }
+        if (message.type === "failed") {
+          this.requests.refused(message.request);
+        }
+        if (
+          message.type === "changes" &&
+          this.requests.overtaken(message.session, message.request)
+        ) {
           return;
         }
         if (message.type === "welcome") {
