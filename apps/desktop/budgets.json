@@ -1,5 +1,5 @@
 {
   "startupMs": { "linux": 600, "darwin": 4000, "win32": 2000 },
   "memoryMb": 512,
-  "openMs": { "linux": 1000, "darwin": 1000, "win32": 1000 }
+  "openMs": { "linux": 120, "darwin": 350, "win32": 400 }
 }

@@ -13,6 +13,7 @@ Phase 4 asks for navigation that feels instant, and AGENTS.md lists the time to 
 - **It is not timed in frames.** The smoke test's window is hidden, and Chromium may give a hidden page one frame a second: Linux CI first measured 1034 milliseconds in every launch, which was that clock and not the app.
 - **The session is a real one.** Before the launches, the real daemon and the fake agent (0042) make it: twenty turns, half of them changing a file and half giving a longer reply. All launches open the same one, each with a fresh app profile.
 - **The app starts with that session in its list,** so startup and memory are measured with a session loaded, which is nearer to daily use than an empty app.
+- **The limits are 120 milliseconds on Linux, 350 on macOS and 400 on Windows,** approved by the author. They are about twice the slowest result, as in 0026. On GitHub's machines the median of three launches was 36 to 55 milliseconds on Linux, 123 and 160 on macOS, and 119 to 199 on Windows. Before the daemon stopped opening console windows (0067), Windows took about 1000, which this limit would have caught.
 
 ## Alternatives rejected
 
