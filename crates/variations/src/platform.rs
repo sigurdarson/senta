@@ -5,6 +5,21 @@ use std::time::Duration;
 
 use process_wrap::std::{ChildWrapper, CommandWrap, KillOnDrop};
 
+/// `CREATE_NO_WINDOW`: the program gets a console nobody sees, and so does everything it starts.
+#[cfg(windows)]
+const NO_WINDOW: u32 = 0x0800_0000;
+
+/// A command for `program`. The daemon has no console of its own, so Windows would otherwise open a
+/// console window for each program it runs: seen by the person, and slower than running git itself
+/// (decision 0067). Everything the daemon starts comes from here or goes through [`contain`].
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    #[cfg_attr(not(windows), expect(unused_mut))]
+    let mut command = std::process::Command::new(program);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, NO_WINDOW);
+    command
+}
+
 /// Puts the command's whole process tree under one handle that can stop it as a unit. On Windows the
 /// process starts suspended and is assigned to its job before it runs (finding 0029), and the job is
 /// closed, ending every process in it, if the daemon dies.
@@ -12,7 +27,9 @@ pub fn contain(command: &mut CommandWrap) {
     #[cfg(unix)]
     command.wrap(process_wrap::std::ProcessGroup::leader());
     #[cfg(windows)]
-    command.wrap(process_wrap::std::JobObject);
+    command
+        .wrap(process_wrap::std::CreationFlags(NO_WINDOW))
+        .wrap(process_wrap::std::JobObject);
     command.wrap(KillOnDrop);
 }
 
@@ -45,10 +62,7 @@ pub fn grace(requested: Duration) -> Duration {
 pub fn descendants(root: u32) -> Vec<u32> {
     #[cfg(unix)]
     {
-        let Ok(out) = std::process::Command::new("ps")
-            .args(["-A", "-o", "pid=,ppid="])
-            .output()
-        else {
+        let Ok(out) = command("ps").args(["-A", "-o", "pid=,ppid="]).output() else {
             return vec![];
         };
         let table: Vec<(u32, u32)> = String::from_utf8_lossy(&out.stdout)
@@ -85,7 +99,7 @@ pub fn is_alive(pid: u32) -> bool {
     {
         let exists = pid_of(pid).is_some_and(|pid| rustix::process::test_kill_process(pid).is_ok());
         exists
-            && std::process::Command::new("ps")
+            && command("ps")
                 .args(["-o", "stat=", "-p", &pid.to_string()])
                 .output()
                 .is_ok_and(|out| {
@@ -95,7 +109,7 @@ pub fn is_alive(pid: u32) -> bool {
     }
     #[cfg(windows)]
     {
-        std::process::Command::new("tasklist")
+        command("tasklist")
             .args(["/NH", "/FI", &format!("PID eq {pid}")])
             .output()
             .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains(&pid.to_string()))
@@ -120,7 +134,7 @@ pub fn kill_group(leader: u32) {
         let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
     }
     #[cfg(windows)]
-    let _ = std::process::Command::new("taskkill")
+    let _ = command("taskkill")
         .args(["/T", "/F", "/PID", &leader.to_string()])
         .output();
 }
@@ -139,11 +153,11 @@ pub fn detach(command: &mut std::process::Command) {
 /// that later reused the same id.
 pub fn command_of(pid: u32) -> Option<String> {
     #[cfg(unix)]
-    let out = std::process::Command::new("ps")
+    let out = command("ps")
         .args(["-o", "command=", "-p", &pid.to_string()])
         .output();
     #[cfg(windows)]
-    let out = std::process::Command::new("tasklist")
+    let out = command("tasklist")
         .args(["/V", "/NH", "/FO", "CSV", "/FI", &format!("PID eq {pid}")])
         .output();
     let text = String::from_utf8_lossy(&out.ok()?.stdout).trim().to_owned();

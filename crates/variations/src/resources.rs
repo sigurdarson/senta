@@ -160,7 +160,7 @@ mod tests {
     }
 
     fn sleeper_process() -> std::process::Child {
-        std::process::Command::new(std::env::current_exe().unwrap())
+        crate::platform::command(std::env::current_exe().unwrap())
             .args(["--exact", "resources::tests::sleeper", "--test-threads=1"])
             .env("SENTA_SLEEPER", "1")
             .stdout(std::process::Stdio::null())
