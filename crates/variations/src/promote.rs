@@ -173,7 +173,7 @@ fn gh(command: &[String], repo: &Path, args: &[&str]) -> Result<String, String> 
     let spec = crate::recipe::command_spec(&words, repo.to_path_buf()).map_err(|e| {
         format!("the GitHub command-line tool is needed to open a pull request: {e}")
     })?;
-    let output = std::process::Command::new(&spec.program)
+    let output = crate::platform::command(&spec.program)
         .args(&spec.args)
         .current_dir(repo)
         .stdin(std::process::Stdio::null())
