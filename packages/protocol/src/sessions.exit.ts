@@ -434,7 +434,16 @@ await test(
     stage("daemon restarted");
     // Discarding every session leaves nothing behind: no agent, no copy, no snapshot repository.
     const pids = sessions.map((session) =>
-      Number(readFileSync(join(copy(session), "fake-agent.pid"), "utf8")),
+      // The fake agent keeps it in the copy's git folder.
+      Number(
+        readFileSync(
+          join(
+            git(copy(session), "rev-parse", "--absolute-git-dir").trim(),
+            "fake-agent.pid",
+          ),
+          "utf8",
+        ),
+      ),
     );
     for (const session of sessions) {
       three.request((request) => ({ type: "discard", request, session }));

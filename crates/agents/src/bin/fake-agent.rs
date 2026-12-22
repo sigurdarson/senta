@@ -182,7 +182,13 @@ impl<L: Iterator<Item = std::io::Result<String>>> Agent<L> {
     /// Works in `cwd` from now on, and lets a test check that stopping the daemon stopped it.
     fn started(&mut self, cwd: PathBuf) {
         self.cwd = cwd;
-        let _ = std::fs::write(self.cwd.join(PID_FILE), std::process::id().to_string());
+        // In the worktree's own git folder: in the working folder it would look like someone's edit.
+        let git_dir = std::fs::read_to_string(self.cwd.join(".git"))
+            .ok()
+            .and_then(|link| Some(self.cwd.join(link.strip_prefix("gitdir:")?.trim())));
+        if let Some(git_dir) = git_dir {
+            let _ = std::fs::write(git_dir.join(PID_FILE), std::process::id().to_string());
+        }
     }
 
     fn prompt(&mut self, id: RequestId, prompt: &PromptRequest) {
@@ -260,6 +266,11 @@ impl<L: Iterator<Item = std::io::Result<String>>> Agent<L> {
                 StopReason::EndTurn
             }
             "wait" => {
+                // So a test can tell the prompt was received.
+                update(
+                    session,
+                    SessionUpdate::ToolCall(ToolCall::new("wait-1", "Wait").kind(ToolKind::Other)),
+                );
                 self.waiting = Some(id);
                 return;
             }

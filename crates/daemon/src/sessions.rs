@@ -4,7 +4,8 @@
 //! Agent Client Protocol session whose working folder is the copy. Everything a session does is sent
 //! to every connected client as it happens, and kept in the session's transcript, both redacted
 //! (decision 0045). The copy is snapshotted as the session starts and after every turn that changed
-//! it, and can be put back at any snapshot (decision 0044).
+//! it, and can be put back at any snapshot (decision 0044). What changed between turns is snapshotted
+//! before the next prompt is sent, so a person's own edits are never taken for the agent's (0070).
 //!
 //! A session outlives its agent (decision 0046). It is recorded in the store, so it comes back when
 //! the daemon restarts. If its agent is not running, the next prompt starts it again and resumes the
@@ -55,6 +56,11 @@ const OBSERVE_EVERY: Duration = Duration::from_secs(2);
 const RESTORED_NOTE: &str = "Since your last turn, the files in your working folder were restored \
 to an earlier snapshot by the person you are working with. Read files again before relying on what \
 you remember of them.";
+/// Told to an agent with its next prompt when its copy changed since its last turn, for the same
+/// reason. The person may have edited it, or a command they ran.
+const CHANGED_NOTE: &str = "Since your last turn, files in your working folder were changed, most \
+likely by the person you are working with. Keep those changes unless asked otherwise, and read files \
+again before relying on what you remember of them.";
 /// Told to an agent started again for a session whose earlier conversation it could not bring back.
 const CONTINUED_NOTE: &str = "You are continuing earlier work in your working folder, but your \
 previous conversation with the person could not be restored. Look at the files to see where things \
@@ -686,7 +692,7 @@ impl Sessions {
     /// Sends a prompt. The turn runs on its own; its end is announced to every client. If the agent
     /// is not running, it is started first.
     pub fn prompt(self: &Arc<Self>, session: &str, text: String) -> Result<(), String> {
-        let (running, copy, transcript, turn, before) = {
+        let (copy, transcript, turn) = {
             let mut live = lock(&self.live);
             let found = live
                 .get_mut(session)
@@ -699,12 +705,9 @@ impl Sessions {
             found.sent = false;
             found.cancelled = false;
             (
-                found.agent.is_some(),
                 found.copy.clone(),
                 Arc::clone(&found.transcript),
                 found.turns,
-                // Nothing else snapshots the copy while the turn runs, so its changes start here.
-                found.info.snapshots.last().map(|latest| latest.id.clone()),
             )
         };
         self.emit(
@@ -720,21 +723,18 @@ impl Sessions {
             let provisional = lock(&transcript).redact(&text);
             self.retitle(session, &provisional);
         }
-        // With the agent running, the prompt is sent now, before anything else this client sends
-        // can be handled, such as a cancel.
-        let sent = running.then(|| self.dispatch(session, &text));
         // A running turn keeps the daemon from stopping when idle (decision 0041).
         let hold = Hold::new(Arc::clone(&self.holds));
         let this = Arc::clone(self);
         let session = session.to_owned();
         tokio::spawn(async move {
             let _hold = hold;
-            let sent = match sent {
-                Some(sent) => sent,
-                None => match this.wake(&session).await {
-                    Ok(()) => this.dispatch(&session, &text),
-                    Err(reason) => Err(TurnOutcome::Failed { reason }),
-                },
+            // Before the agent is started, since starting can write files too. A cancel that arrives
+            // before the prompt is sent ends the turn without sending it.
+            let before = this.before_turn(&session, copy.clone(), turn).await;
+            let sent = match this.wake(&session).await {
+                Ok(()) => this.dispatch(&session, &text),
+                Err(reason) => Err(TurnOutcome::Failed { reason }),
             };
             let outcome = match sent {
                 Ok(answering) => answered(answering.await),
@@ -769,6 +769,25 @@ impl Sessions {
         Ok(())
     }
 
+    /// Snapshots what changed in the copy since the last snapshot, before `turn` can change anything
+    /// (decision 0070). Returns the snapshot the turn's own changes start from.
+    async fn before_turn(&self, session: &str, copy: PathBuf, turn: u32) -> Option<String> {
+        let snapshots = Arc::clone(&self.snapshots);
+        let id = session.to_owned();
+        let taken =
+            blocking(move || snapshots.snapshot(&id, &copy, &format!("before turn {turn}"))).await;
+        let changed = matches!(taken, Ok(Some(_)));
+        self.record(session, taken.map(|taken| taken.into_iter().collect()));
+        let mut live = lock(&self.live);
+        let found = live.get_mut(session)?;
+        // An agent that has had no turn yet remembers no files.
+        if changed && turn > 1 {
+            found.notes.push(CHANGED_NOTE);
+        }
+        // Nothing else snapshots the copy while the turn runs.
+        found.info.snapshots.last().map(|latest| latest.id.clone())
+    }
+
     /// Sends the running turn's prompt, with any notes for the agent first, unless the turn was
     /// cancelled before it could be sent. Returns the wait for the agent's answer.
     fn dispatch(&self, session: &str, text: &str) -> Result<Answering, TurnOutcome> {
@@ -795,6 +814,14 @@ impl Sessions {
 
     /// Records snapshots that were taken, tells every client, and ends the session's busy state.
     fn finish(&self, session: &str, taken: Result<Vec<variations::Snapshot>, String>) {
+        self.record(session, taken);
+        if let Some(live) = lock(&self.live).get_mut(session) {
+            live.info.busy = false;
+        }
+    }
+
+    /// Records snapshots that were taken, and tells every client.
+    fn record(&self, session: &str, taken: Result<Vec<variations::Snapshot>, String>) {
         let taken = taken.unwrap_or_else(|error| {
             eprintln!("daemon: could not snapshot a session: {error}");
             vec![]
@@ -802,7 +829,6 @@ impl Sessions {
         let made: Vec<Snapshot> = taken.into_iter().map(snapshot).collect();
         if let Some(live) = lock(&self.live).get_mut(session) {
             live.info.snapshots.extend(made.iter().cloned());
-            live.info.busy = false;
         }
         for snapshot in made {
             let _ = self.events.send(DaemonMessage::Snapshot {
