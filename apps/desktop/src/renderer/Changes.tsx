@@ -47,14 +47,7 @@ export function Changes({
   const [asked, setAsked] = useState<number | undefined>(undefined);
   useEffect(() => {
     if (from !== undefined && to !== undefined) {
-      const request = client.send((request) => ({
-        type: "changes",
-        request,
-        session: id,
-        from,
-        to,
-      }));
-      setAsked(request);
+      setAsked(client.requests.changes(id, from, to));
     }
   }, [client, id, from, to]);
 

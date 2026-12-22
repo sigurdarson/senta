@@ -89,6 +89,9 @@ export function App({ client, api }: { client: Client; api: Bridge }) {
         selected={selected}
         connection={view.connection}
         onSelect={setSelected}
+        onApproach={(session) => {
+          client.requests.prepare(session);
+        }}
         onNew={startNew}
         onHide={() => {
           setSidebar(false);
