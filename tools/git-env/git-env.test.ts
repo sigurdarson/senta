@@ -30,8 +30,18 @@ await test(
       // Output is kept, so a failing Rust test is named in this test's failure message.
       const run = spawnSync(
         "cargo",
-        // The library tests hold the copy tests. The exit test runs once, with the other Rust tests.
-        ["test", "--quiet", "--locked", "--package", "variations", "--lib"],
+        // The library tests hold the copy tests. They are chosen from the whole workspace, as the
+        // Rust tests that run next are, because cargo builds a package's dependencies with other
+        // features when it is chosen alone, and then compiles them again for that next run.
+        [
+          "test",
+          "--quiet",
+          "--locked",
+          "--workspace",
+          "--exclude",
+          "exit-test",
+          "--lib",
+        ],
         { cwd: root, env, encoding: "utf8" },
       );
       assert.equal(
