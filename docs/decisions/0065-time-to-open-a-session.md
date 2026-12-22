@@ -8,8 +8,9 @@ Phase 4 asks for navigation that feels instant, and AGENTS.md lists the time to 
 
 ## Decision
 
-- **The time runs from the click on a session until its conversation and its changes are both drawn,** the first time it is opened after the app starts. That is the slowest opening a person meets: later ones find the session already loaded.
+- **The time runs from the click on a session until its conversation and its changes are both in the page and laid out,** the first time it is opened after the app starts. That is the slowest opening a person meets: later ones find the session already loaded.
 - **The smoke test measures it, in the launches it already makes,** after startup and memory are taken, so opening cannot add to them. The median of the three is checked against a limit per platform, as with startup.
+- **It is not timed in frames.** The smoke test's window is hidden, and Chromium may give a hidden page one frame a second: Linux CI first measured 1034 milliseconds in every launch, which was that clock and not the app.
 - **The session is a real one.** Before the launches, the real daemon and the fake agent (0042) make it: twenty turns, half of them changing a file and half giving a longer reply. All launches open the same one, each with a fresh app profile.
 - **The app starts with that session in its list,** so startup and memory are measured with a session loaded, which is nearer to daily use than an empty app.
 
