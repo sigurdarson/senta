@@ -555,7 +555,12 @@ await test(
     );
     assert.deepEqual(
       write.outside,
-      [join(realpathSync(join(dataDir, "copies")), "senta-round-trip.txt")],
+      [
+        join(
+          realpathSync.native(join(dataDir, "copies")),
+          "senta-round-trip.txt",
+        ),
+      ],
       "it says where outside the copy it leads",
     );
     assert.ok(!existsSync(outsideFile), "nothing happens before the answer");
