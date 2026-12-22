@@ -27,6 +27,24 @@ pub fn default_data_dir() -> Option<std::path::PathBuf> {
     }
 }
 
+/// A path as a person knows it. Windows puts a prefix before a path it has resolved, which only
+/// programs need.
+pub fn shown(path: &std::path::Path) -> String {
+    let text = path.to_string_lossy();
+    if cfg!(windows) {
+        without_prefix(&text)
+    } else {
+        text.into_owned()
+    }
+}
+
+fn without_prefix(path: &str) -> String {
+    path.strip_prefix(r"\\?\UNC\").map_or_else(
+        || path.strip_prefix(r"\\?\").unwrap_or(path).to_owned(),
+        |share| format!(r"\\{share}"),
+    )
+}
+
 /// Creates a new file that only the current user can read or write, failing if it exists. Owner-only
 /// from the moment it exists, so its contents are never readable by anyone else, even briefly. On
 /// Windows, files in the per-user app-data folder are already private to their owner.
@@ -107,6 +125,22 @@ pub async fn termination() {
             _ = close.recv() => {}
             _ = logoff.recv() => {}
             _ = shutdown.recv() => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_resolved_windows_path_is_shown_without_its_prefix() {
+        for (resolved, shown) in [
+            (r"\\?\C:\work\a.txt", r"C:\work\a.txt"),
+            (r"\\?\UNC\server\share\a.txt", r"\\server\share\a.txt"),
+            (r"C:\work\a.txt", r"C:\work\a.txt"),
+        ] {
+            assert_eq!(without_prefix(resolved), shown);
         }
     }
 }

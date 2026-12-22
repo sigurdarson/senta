@@ -7,6 +7,7 @@
 //! never runs on unnoticed. Stopping stops every agent it started, and so does the operating system
 //! asking it to stop.
 
+mod asks;
 mod handshake;
 mod instance;
 mod platform;
@@ -422,6 +423,17 @@ fn handle(
         ClientMessage::Cancel { request, session } => {
             answer(request, sessions.cancel(&session).map(|()| None));
         }
+        ClientMessage::Answer {
+            request,
+            session,
+            ask,
+            option,
+        } => answer(
+            request,
+            sessions
+                .answer(&session, &ask, option.as_deref())
+                .map(|()| None),
+        ),
         ClientMessage::StartPreview { request, session } => {
             answer(request, sessions.start_preview(&session).map(|()| None));
         }
@@ -578,6 +590,7 @@ async fn carry_out(
         | ClientMessage::Stop
         | ClientMessage::Prompt { .. }
         | ClientMessage::Cancel { .. }
+        | ClientMessage::Answer { .. }
         | ClientMessage::StartPreview { .. }
         | ClientMessage::TerminalInput { .. }
         | ClientMessage::ResizeTerminal { .. }

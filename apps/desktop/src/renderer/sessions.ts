@@ -3,9 +3,14 @@
 import type { Session, Subagent, SubagentState } from "@senta/protocol";
 
 /** A session's state, as its dot shows it. */
-export type SessionState = "working" | "ready" | "stopped" | "failed";
+export type SessionState =
+  /** Its agent waits for the person to allow something. */
+  "blocked" | "working" | "ready" | "stopped" | "failed";
 
 export function sessionState(session: Session): SessionState {
+  if (session.asks.length > 0) {
+    return "blocked";
+  }
   if (session.busy) {
     return "working";
   }

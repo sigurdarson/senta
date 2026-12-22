@@ -22,14 +22,24 @@ function session(changes: Partial<Session> = {}): Session {
     forkedFrom: null,
     title: null,
     preview: { type: "stopped" },
+    asks: [],
     subagents: [],
     snapshots: [{ id: "s0", label: "start", kept: null, promoted: null }],
     ...changes,
   };
 }
 
-await test("a session's state puts a running turn first, then a failed preview", () => {
+await test("a session's state puts what waits for the person first, then a running turn, then a failed preview", () => {
   assert.equal(sessionState(session()), "ready");
+  const ask = {
+    id: "0",
+    subagent: null,
+    title: "npm test",
+    detail: null,
+    outside: [],
+    options: [],
+  };
+  assert.equal(sessionState(session({ busy: true, asks: [ask] })), "blocked");
   assert.equal(sessionState(session({ active: false })), "stopped");
   assert.equal(
     sessionState(session({ preview: { type: "failed", reason: "x" } })),

@@ -64,6 +64,14 @@ pub enum ClientMessage {
     /// Starts a session's agent if it is not running, as a prompt is about to need it. Answered only
     /// if that fails; `sessionChanged` says when it runs. See docs/decisions/0068.
     WakeAgent { request: u32, session: String },
+    /// Answers something an agent asked permission for, with one of the options it offered, or with
+    /// none, which refuses it (decision 0069).
+    Answer {
+        request: u32,
+        session: String,
+        ask: String,
+        option: Option<String>,
+    },
     /// Asks the agent to end the session's current turn early.
     Cancel { request: u32, session: String },
     /// Stops the session's agent and removes its copy, with everything in it.
@@ -271,10 +279,41 @@ pub struct Session {
     pub title: Option<String>,
     /// Whether the project runs in its copy, to be seen (decision 0049).
     pub preview: Preview,
+    /// What its agent waits for the person to allow or refuse, oldest first (decision 0069).
+    pub asks: Vec<Ask>,
     /// The sub-agents its agent started, in the order they were announced (decision 0058).
     pub subagents: Vec<Subagent>,
     /// Its snapshots, oldest first. The first is the copy as the session started.
     pub snapshots: Vec<Snapshot>,
+}
+
+/// Something an agent may only do if the person allows it (decision 0069). All of it is redacted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Ask {
+    pub id: String,
+    /// The sub-agent that asks, if it is not the session's own agent.
+    pub subagent: Option<String>,
+    /// What it wants to do, as the agent puts it, such as the command it wants to run.
+    pub title: Option<String>,
+    /// More the agent says about it, such as a plan to agree to.
+    pub detail: Option<String>,
+    /// The places it names that are outside the session's copy.
+    pub outside: Vec<String>,
+    /// The answers the agent offers, in its order.
+    pub options: Vec<AskOption>,
+}
+
+/// One answer an agent offers to what it asks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AskOption {
+    pub id: String,
+    /// The agent's own words for it.
+    pub name: String,
+    pub allows: bool,
+    /// Whether the agent keeps to the answer from now on, rather than only this once.
+    pub lasting: bool,
 }
 
 /// A sub-agent: a child session the session's agent started and runs, such as one it delegated part
@@ -386,7 +425,8 @@ pub enum TranscriptEntry {
         subagent: String,
         entry: Box<TranscriptEntry>,
     },
-    /// The agent asked for permission, and what the daemon answered (decision 0042).
+    /// The agent asked for permission, and whether the daemon or the person allowed it (decisions
+    /// 0042 and 0069).
     Permission {
         tool_call: String,
         title: Option<String>,
@@ -470,6 +510,8 @@ pub fn typescript() -> String {
         Session::decl(&cfg),
         Snapshot::decl(&cfg),
         Preview::decl(&cfg),
+        Ask::decl(&cfg),
+        AskOption::decl(&cfg),
         Subagent::decl(&cfg),
         SubagentState::decl(&cfg),
         TerminalInfo::decl(&cfg),

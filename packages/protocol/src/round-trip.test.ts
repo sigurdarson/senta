@@ -13,6 +13,7 @@ import {
   readFileSync,
   rmSync,
   writeFileSync,
+  realpathSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -514,15 +515,122 @@ await test(
       (await until("failed", (m) => m.request === 34)).message.reason,
       /no snapshot/,
     );
-    const outside = await turn(5, "write ../senta-round-trip.txt outside");
+    // Anything reaching outside the copy waits for the person (decision 0069).
+    const asked = async (request: number, text: string) => {
+      send(socket, { type: "prompt", request, session: id, text });
+      const { message } = await until(
+        "sessionChanged",
+        (m) => m.session.id === id && m.session.asks.length > 0,
+      );
+      const ask = message.session.asks[0];
+      assert.ok(ask !== undefined);
+      return ask;
+    };
+    const ended = async () => {
+      const { message, seen } = await until(
+        "turnEnded",
+        (m) => m.session === id,
+      );
+      const last = seen.flatMap((m) =>
+        isType(m, "sessionChanged") && m.session.id === id ? [m.session] : [],
+      );
+      assert.deepEqual(last.at(-1)?.asks, [], "nothing is asked any more");
+      return {
+        outcome: message.outcome.type,
+        entries: entries(seen, id),
+        snapshots: seen.filter(
+          (m) => isType(m, "snapshot") && m.session === id,
+        ),
+      };
+    };
+    const reply = (request: number, ask: string, option: string | null) => {
+      send(socket, { type: "answer", request, session: id, ask, option });
+    };
+    const outsideFile = join(dataDir, "copies", "senta-round-trip.txt");
+    const write = await asked(5, "write ../senta-round-trip.txt outside");
+    assert.equal(
+      write.title,
+      "Write ../senta-round-trip.txt",
+      "named as the tool was, though the request did not say",
+    );
+    assert.deepEqual(
+      write.outside,
+      [
+        join(
+          realpathSync.native(join(dataDir, "copies")),
+          "senta-round-trip.txt",
+        ),
+      ],
+      "it says where outside the copy it leads",
+    );
+    assert.ok(!existsSync(outsideFile), "nothing happens before the answer");
+    reply(50, write.id, "anything");
+    assert.match(
+      (await until("failed", (m) => m.request === 50)).message.reason,
+      /did not offer/,
+    );
+    reply(51, write.id, "reject");
+    const outside = await ended();
     assert.ok(
       outside.entries.some(
         (entry) => entry.type === "permission" && !entry.allowed,
       ),
-      "a write outside the copy is denied",
+      "a write outside the copy is refused",
     );
     assert.deepEqual(outside.snapshots, [], "a turn that changed nothing");
-    assert.ok(!existsSync(join(dataDir, "copies", "senta-round-trip.txt")));
+    assert.ok(!existsSync(outsideFile));
+    reply(52, write.id, "allow");
+    assert.match(
+      (await until("failed", (m) => m.request === 52)).message.reason,
+      /no longer waits/,
+      "an answer counts once",
+    );
+
+    const allowed = await asked(5, "write ../senta-round-trip.txt outside");
+    reply(53, allowed.id, "allow");
+    await ended();
+    assert.ok(existsSync(outsideFile), "allowed by the person");
+    rmSync(outsideFile);
+
+    const command = await asked(5, `run deploy --key ${SECRET}`);
+    assert.equal(command.title, "deploy --key [redacted]");
+    assert.deepEqual(
+      command.options.map((o) => [o.id, o.allows, o.lasting]),
+      [
+        ["allow", true, false],
+        ["always", true, true],
+        ["reject", false, false],
+      ],
+    );
+    reply(54, command.id, "always");
+    assert.match(JSON.stringify((await ended()).entries), /answered/);
+
+    // Refusing without choosing one of the agent's answers, for agents that offer none that refuse.
+    const refused = await asked(5, "run something");
+    reply(55, refused.id, null);
+    assert.equal((await ended()).outcome, "cancelled");
+
+    // Stopping the turn answers what it asked, so the agent is not left waiting.
+    await asked(5, "run something");
+    send(socket, { type: "cancel", request: 56, session: id });
+    assert.equal((await ended()).outcome, "cancelled");
+
+    await asked(5, "withdraw something");
+    assert.equal((await ended()).outcome, "completed");
+
+    const helper = await asked(5, "delegate-run something");
+    assert.match(helper.subagent ?? "", /-runner$/);
+    reply(57, helper.id, "allow");
+    assert.ok(
+      (await ended()).entries.some(
+        (entry) =>
+          entry.type === "fromSubagent" &&
+          entry.subagent === helper.subagent &&
+          entry.entry.type === "permission" &&
+          entry.entry.allowed,
+      ),
+      "the answer is recorded as the sub-agent's",
+    );
 
     // A fork from the turn that wrote the file has it; the original carries on untouched.
     const wrote = inside.snapshots[0];

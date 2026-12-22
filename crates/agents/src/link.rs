@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc as std_mpsc};
 
 use agent_client_protocol_schema::v1::{
     AgentNotification, AgentRequest, AgentResponse, ClientNotification, ClientRequest,
-    ClientResponse, Error as RpcError, RequestId,
+    ClientResponse, Error as RpcError, ProtocolLevelNotification, RequestId,
 };
 use serde_json::{Map, Value, json};
 use tokio::sync::{mpsc, oneshot};
@@ -26,6 +26,8 @@ pub enum Incoming {
         request: AgentRequest,
     },
     Notification(AgentNotification),
+    /// The agent no longer wants an answer to a request it sent.
+    Withdrawn(RequestId),
 }
 
 #[derive(Debug)]
@@ -227,7 +229,14 @@ impl Reader {
             }
             (Some(method), None) => {
                 // A notification the daemon does not know is ignored, as JSON-RPC allows.
-                if let Ok(notification) = AgentNotification::from_method_and_params(method, &params)
+                if let Ok(ProtocolLevelNotification::CancelRequestNotification(withdrawn)) =
+                    ProtocolLevelNotification::from_method_and_params(method, &params)
+                {
+                    let _ = self
+                        .incoming
+                        .send(Incoming::Withdrawn(withdrawn.request_id));
+                } else if let Ok(notification) =
+                    AgentNotification::from_method_and_params(method, &params)
                 {
                     let _ = self.incoming.send(Incoming::Notification(notification));
                 }

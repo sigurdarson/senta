@@ -34,7 +34,7 @@ mod fake_agent {
         }
     }
 
-    /// Answers the agent as the daemon will: permission by decision 0042, and message text collected.
+    /// Answers the agent as the daemon would: permission by decision 0042, and message text collected.
     fn serve(
         link: Arc<Link>,
         mut incoming: mpsc::UnboundedReceiver<Incoming>,
@@ -48,7 +48,14 @@ mod fake_agent {
                         id,
                         request: AgentRequest::RequestPermissionRequest(asked),
                     } => {
-                        let answer = permission::answer(&asked, &copy);
+                        // Nobody is there to ask, so what the daemon would ask about is refused.
+                        let answer = match permission::decide(&asked, &copy) {
+                            permission::Decision::Allow(answer)
+                            | permission::Decision::Refuse(answer) => answer,
+                            permission::Decision::Ask => {
+                                permission::choose(&asked, "reject").unwrap().0
+                            }
+                        };
                         link.respond(&id, Ok(ClientResponse::RequestPermissionResponse(answer)));
                     }
                     Incoming::Request { id, .. } => {
@@ -63,7 +70,7 @@ mod fake_agent {
                             let _ = said.send(text.text);
                         }
                     }
-                    Incoming::Notification(_) => {}
+                    Incoming::Notification(_) | Incoming::Withdrawn(_) => {}
                 }
             }
         });

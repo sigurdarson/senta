@@ -1,8 +1,9 @@
 //! The JSON on the wire is the contract with every client. These tests pin it.
 
 use protocol::{
-    ChangeKind, ClientMessage, DaemonMessage, FileChange, PROTOCOL_VERSION, Preview, Promoted,
-    RejectReason, Session, Snapshot, Token, ToolStatus, TranscriptEntry, TurnOutcome,
+    Ask, AskOption, ChangeKind, ClientMessage, DaemonMessage, FileChange, PROTOCOL_VERSION,
+    Preview, Promoted, RejectReason, Session, Snapshot, Token, ToolStatus, TranscriptEntry,
+    TurnOutcome,
 };
 use serde_json::{Value, json};
 
@@ -60,6 +61,19 @@ fn session_events() -> Result<(), serde_json::Error> {
                 active: true,
                 forked_from: None,
                 title: Some("Fix the header".into()),
+                asks: vec![Ask {
+                    id: "0".into(),
+                    subagent: None,
+                    title: Some("npm test".into()),
+                    detail: None,
+                    outside: vec!["/elsewhere".into()],
+                    options: vec![AskOption {
+                        id: "once".into(),
+                        name: "Allow".into(),
+                        allows: true,
+                        lasting: false,
+                    }],
+                }],
                 subagents: vec![],
                 preview: Preview::Running {
                     url: "http://abc.localhost:4000/".into(),
@@ -77,6 +91,8 @@ fn session_events() -> Result<(), serde_json::Error> {
         },
         &json!({ "type": "sessionStarted", "request": 7, "session": {
             "id": "abc", "agent": "claude", "project": "/p", "base": "main", "busy": false, "active": true, "forkedFrom": null, "title": "Fix the header", "subagents": [],
+            "asks": [{ "id": "0", "subagent": null, "title": "npm test", "detail": null, "outside": ["/elsewhere"],
+                "options": [{ "id": "once", "name": "Allow", "allows": true, "lasting": false }] }],
             "preview": { "type": "running", "url": "http://abc.localhost:4000/" },
             "snapshots": [{ "id": "c0", "label": "start", "kept": "good", "promoted": { "branch": "me/good", "url": null } }] } }),
     )?;

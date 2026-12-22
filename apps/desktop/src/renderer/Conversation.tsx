@@ -9,6 +9,7 @@ import type {
   TurnChanges,
   TurnOutcome,
 } from "@senta/protocol";
+import { Asks } from "./Asks.tsx";
 import type { Block } from "./blocks.ts";
 import type { Client } from "./client.ts";
 import { splitPath } from "./diff.ts";
@@ -87,6 +88,7 @@ export function Conversation({
   // Working, and the agent has not said anything since: it is thinking.
   const thinking =
     busy &&
+    session.asks.length === 0 &&
     (last === undefined || last.kind === "prompt" || last.kind === "thought");
   return (
     <div className="conversation">
@@ -136,6 +138,7 @@ export function Conversation({
           )}
         </div>
       </div>
+      <Asks client={client} session={session} subagent={subagent} />
       {subagent === undefined ? (
         <Composer client={client} session={session} />
       ) : (
